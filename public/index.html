@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dosth OP</title>
+  <meta name="description" content="Voice OP booking for elders in Kerala. Call, speak Malayalam, get a government hospital token, an SMS and a reminder call.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Manjari:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=13">
+</head>
+<body>
+  <div class="app">
+    <!-- 1. The story: who this is for -->
+    <section class="hero" aria-label="Dosth OP">
+      <div class="hero-top">
+        <div class="brand"><span class="mark">ദോ</span> Dosth <em>OP</em></div>
+        <div id="voicePill" class="pill">Checking voice…</div>
+      </div>
+      <h1>Kerala's elders don't need an app.<br><em>They just call.</em></h1>
+      <p class="lede">Speak Malayalam on any phone. Dosth books the government hospital OP, sends an SMS to you and your children, and calls the evening before.</p>
+      <p class="lede-en ml">ഒന്ന് വിളിച്ചാൽ മതി. OP ടിക്കറ്റ് ദോസ്ത് ബുക്ക് ചെയ്യും.</p>
+      <div class="stats" id="stats"></div>
+      <img class="people" src="/elders.png" alt="Three elders outside a hospital; one books his OP visit on the phone">
+    </section>
+
+    <!-- 2. The elder's side: the call -->
+    <section class="call block" aria-label="Talk to Dosth">
+      <header class="block-head">
+        <h2>Try the call</h2>
+        <span class="kicker">in your browser</span>
+      </header>
+
+      <div class="pre" id="preCall">
+        <div class="phone-art" aria-hidden="true">
+          <span class="ring"></span><span class="ring r2"></span>
+          <span class="handset"><svg viewBox="0 0 24 24" width="32" height="32" fill="#ffffff" aria-hidden="true"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1l-2.3 2.2z"/></svg></span>
+        </div>
+        <p class="note">On the phone line, elders just dial Dosth.<br><b>Here you can try the same call by voice.</b></p>
+        <label>Calling from <input id="callerPhone" inputmode="numeric" value="9000000100" maxlength="14"></label>
+        <label>Elder speaks
+          <select id="lang">
+            <option value="ml-IN">Malayalam</option>
+            <option value="en-IN">English</option>
+          </select>
+        </label>
+        <button id="callBtn" class="btn primary big">Start a test call</button>
+        <p class="hint">Try saying <em>"എനിക്ക് മെഡിക്കൽ കോളേജിൽ കണ്ണ് ഡോക്ടറെ കാണണം"</em>"I need the eye doctor at Medical College"</p>
+      </div>
+
+      <div class="phone-live hidden" id="phoneLive">
+        <div class="status speaking"><span class="dot"></span><span id="phoneLiveText">Live on the Dosth phone line</span></div>
+        <div class="transcript" id="phoneTranscript" aria-live="polite"></div>
+      </div>
+
+      <div class="in-call hidden" id="inCall">
+        <div class="status" id="status"><span class="dot"></span><span id="statusText">Connecting…</span></div>
+        <div class="transcript" id="transcript" aria-live="polite"></div>
+        <div class="mic-row">
+          <button id="micBtn" class="mic" aria-label="Speak">🎤</button>
+          <div class="mic-side">
+            <label class="toggle"><input type="checkbox" id="handsFree" checked> Hands-free</label>
+            <button id="hangBtn" class="btn danger">Hang up</button>
+          </div>
+        </div>
+        <form id="typeForm" class="type-row">
+          <input id="typeInput" placeholder="No mic? Type what the elder says" autocomplete="off">
+          <button class="btn">Send</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- 3. The family's side: everything Dosth did -->
+    <section class="family block" aria-label="Family screen">
+      <header class="block-head">
+        <h2>Family screen</h2>
+        
+      </header>
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="bookings">Bookings</button>
+        <button class="tab" data-tab="reminders">Reminders</button>
+        <button class="tab" data-tab="sms">SMS</button>
+        <button class="tab" data-tab="calls">Transcripts</button>
+      </nav>
+      <div id="panel" class="panel"></div>
+      <footer class="foot">
+        <span>Demo hospital data · no real hospital system or SMS connected</span>
+        <button id="resetBtn" class="link">Reset demo</button>
+      </footer>
+    </section>
+  </div>
+
+  <script src="/app.js?v=13" type="module"></script>
+</body>
+</html>

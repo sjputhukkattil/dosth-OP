@@ -1,0 +1,37 @@
+{
+  "_note": "DEMO DATA. Made-up OP days, times and token limits for the prototype. Not connected to any real hospital system.",
+  "city": "Kozhikode",
+  "hospitals": [
+    {
+      "id": "kmch",
+      "name": "Government Medical College, Kozhikode",
+      "ml": "കോഴിക്കോട് മെഡിക്കൽ കോളേജ്",
+      "departments": {
+        "eye": { "days": [2, 5], "times": ["09:00", "10:00", "11:00", "14:00"], "perSlot": 10 },
+        "diabetes": { "days": [1, 4], "times": ["09:00", "10:00", "11:00"], "perSlot": 12 },
+        "cardiology": { "days": [3], "times": ["09:00", "10:00", "14:00"], "perSlot": 8 },
+        "ortho": { "days": [6], "times": ["09:00", "10:00", "11:00"], "perSlot": 10 },
+        "general": { "days": [1, 2, 3, 4, 5, 6], "times": ["08:00", "09:00", "10:00", "11:00", "14:00"], "perSlot": 15 }
+      }
+    },
+    {
+      "id": "beach",
+      "name": "Government General Hospital (Beach Hospital), Kozhikode",
+      "ml": "കോഴിക്കോട് ബീച്ച് ആശുപത്രി",
+      "departments": {
+        "eye": { "days": [1, 4], "times": ["09:00", "10:00"], "perSlot": 8 },
+        "diabetes": { "days": [2, 5], "times": ["09:00", "10:00", "11:00"], "perSlot": 10 },
+        "cardiology": { "days": [4], "times": ["10:00", "11:00"], "perSlot": 6 },
+        "ortho": { "days": [3], "times": ["09:00", "10:00", "14:00"], "perSlot": 8 },
+        "general": { "days": [1, 2, 3, 4, 5, 6], "times": ["08:00", "09:00", "10:00", "11:00"], "perSlot": 15 }
+      }
+    }
+  ],
+  "departmentNames": {
+    "eye": { "en": "Eye (Ophthalmology)", "ml": "കണ്ണ്" },
+    "diabetes": { "en": "Diabetes", "ml": "പ്രമേഹം" },
+    "cardiology": { "en": "Heart (Cardiology)", "ml": "ഹൃദയം" },
+    "ortho": { "en": "Bones & joints (Orthopaedics)", "ml": "എല്ല്" },
+    "general": { "en": "General Medicine", "ml": "ജനറൽ മെഡിസിൻ" }
+  }
+}

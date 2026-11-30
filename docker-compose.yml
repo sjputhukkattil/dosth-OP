@@ -1,0 +1,15 @@
+services:
+  dosth-op:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      # Optional. Leave empty and the app still starts; voice then uses the
+      # browser's free speech and the screen shows "SARVAM_API_KEY not set".
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+    volumes:
+      - dosth-data:/app/storage
+    restart: unless-stopped
+
+volumes:
+  dosth-data:
