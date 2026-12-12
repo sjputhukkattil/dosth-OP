@@ -11,6 +11,7 @@
 
 import * as N from './nlu.js';
 import * as D from './dates.js';
+import { holidayOn } from './holidays.js';
 
 const say = (ml, en) => ({ ml, en });
 const RELATION_ML = { son: 'മകൻ', daughter: 'മകൾ', wife: 'ഭാര്യ', husband: 'ഭർത്താവ്', grandchild: 'കൊച്ചുമകൻ/മകൾ', neighbour: 'അയൽക്കാരൻ', family: 'വീട്ടുകാർ' };
@@ -27,6 +28,8 @@ export class BookingCall {
     this.booking = null;
     this.step = 'start';
     this.misses = 0;
+    this.closed = []; // holidays skipped by the last slot search, so they can be named
+    this.source = 'web';
     this.last = null;
     this.done = false;
     this.outcome = 'in progress';
@@ -70,12 +73,15 @@ export class BookingCall {
   findSlots() {
     const info = this.deptInfo();
     const out = [];
+    this.closed = [];
     let day = this.prefs.from || D.addDays(D.today(), 1);
     if (day <= D.today()) day = D.addDays(D.today(), 1);
-    for (let i = 0; i < 21 && out.length < 12; i++, day = D.addDays(day, 1)) {
+    for (let i = 0; i < 21 && out.length < (this.maxSlots || 12); i++, day = D.addDays(day, 1)) {
       const wd = D.weekday(day);
       if (!info.days.includes(wd) || this.rejected.has(day)) continue;
       if (this.prefs.weekday !== null && wd !== this.prefs.weekday) continue;
+      const hol = holidayOn(this.h, this.store, this.slots.hospitalId, day);
+      if (hol) { this.closed.push({ date: day, name: hol.name }); continue; }
       info.times.forEach((time, slotIndex) => {
         const hour = Number(time.slice(0, 2));
         if (this.prefs.part === 'morning' && hour >= 12) return;
@@ -97,7 +103,7 @@ export class BookingCall {
     const s = this.slots;
     const join = (r) => (prefix ? say(`${prefix.ml} ${r.ml}`, `${prefix.en} ${r.en}`) : r);
     if (!s.dept) return this.ask('dept', join(say('ഏത് ഡോക്ടറെ ആണ് കാണേണ്ടത്? കണ്ണ്, പ്രമേഹം, ഹൃദയം, എല്ല്, അല്ലെങ്കിൽ ജനറൽ?', 'Which doctor do you need to see? Eye, diabetes, heart, bones, or general?')));
-    if (!s.hospitalId) return this.ask('hospital', join(say(`${this.deptName().ml} ഡോക്ടർ. ഏത് ആശുപത്രി? മെഡിക്കൽ കോളേജോ, ബീച്ച് ആശുപത്രിയോ?`, `${this.deptName().en}. Which hospital: Medical College or Beach Hospital?`)));
+    if (!s.hospitalId) return this.ask('hospital', join(say(`${this.deptName().ml} ഡോക്ടർ. ഏത് ആശുപത്രി? മെഡിക്കൽ കോളേജോ, നിലാവ് ഹോസ്പിറ്റലോ, സഹ്യ ഹോസ്പിറ്റലോ?`, `${this.deptName().en}. Which hospital: Medical College, Nilavu Hospital or Sahya Hospital?`)));
     if (!s.name) return this.ask('name', join(say('ശരി. നിങ്ങളുടെ പേര് പറയാമോ?', 'Okay. May I have your name?')));
     if (!s.age) return this.ask('age', join(say(`${s.name}, നിങ്ങൾക്ക് എത്ര വയസ്സായി?`, `${s.name}, how old are you?`)));
     if (!s.phoneOk) {
@@ -130,6 +136,7 @@ export class BookingCall {
     const slot = this.offer.list[this.offer.idx];
     // Someone may have taken the slot while we were talking: re-check.
     const info = this.deptInfo();
+    if (holidayOn(this.h, this.store, this.slots.hospitalId, slot.date)) return this.offerSlot(say('ക്ഷമിക്കണം, ആ ദിവസം OP ഇല്ല.', 'Sorry, there is no OP that day.'));
     const taken = this.store.countBooked(this.slots.hospitalId, this.slots.dept, slot.date, slot.time);
     if (taken >= info.perSlot) return this.offerSlot(say('ക്ഷമിക്കണം, ആ സമയം ഇപ്പോൾ നിറഞ്ഞു.', 'Sorry, that time just filled up.'));
     const s = this.slots;
@@ -137,8 +144,8 @@ export class BookingCall {
     this.booking = this.store.add('bookings', {
       createdAt: D.nowIST(), name: s.name, age: s.age, phone: s.phone,
       hospitalId: s.hospitalId, hospital: this.hospital().name, hospitalMl: this.hospital().ml,
-      dept: s.dept, deptName: this.deptName().en, date: slot.date, time: slot.time, token,
-      status: 'booked', family: null, callId: this.callId || null,
+      dept: s.dept, deptName: this.deptName().en, doctor: info.doctor || null, date: slot.date, time: slot.time, token,
+      status: 'booked', family: null, callId: this.callId || null, source: this.source, bookedBy: this.bookedBy || null,
     });
     const b = this.booking;
     this.store.add('sms', {

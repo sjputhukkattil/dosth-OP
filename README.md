@@ -80,3 +80,16 @@ There are 8 tests covering full calls: a Malayalam booking with family SMS; Engl
 ## Honest limits of this prototype
 - The **hospital data is a demo**, with made-up OP days and slots. There is no public eHealth Kerala API. The real connection needs Health Department permission, and that is the plan after the finale.
 - The **SMS and the reminder call are shown on screen**, not sent. On the real Dosth phone line (Malayalam voice calls, already live with real callers), the same booking engine sits behind the phone number.
+
+## Admin panel (`/admin`), added 2026-12-12
+One page to see and run everything: bookings, hospitals and their OP schedule, holidays, every phone call, and a **Needs a human** list.
+
+- **Two logins** (`ADMIN_PASSWORD`, `DEMO_PASSWORD`). Admin sees everything and can act. Demo is for showing people: read only, phone numbers shown as `xxxxxx1234`, no friend-chat calls or caller list. Wrong passwords are limited to 8 per 15 minutes per address.
+- **Hospitals & OP:** Government Medical College Kozhikode plus two fictional hospitals, Nilavu Hospital (Mavoor Road) and Sahya Multispeciality (Kallai), each with doctors, OP days, times and tokens per slot, and how full the next 2 weeks are. All schedules are demo data (`data/hospital.json`).
+- **Holidays:** fixed ones in `data/hospital.json`, more added from the panel. No slot is ever offered or booked on a closed day, by phone or by hand.
+- **Needs a human:** booking not finished, AI error, AI silent, a reminder or callback call that failed, emergency words. Each can be called back (tap the number), booked by hand (same token, SMS record and reminder call as the phone bot) or marked done with a note.
+- **Reminder calls are real:** every booking plans a call on the Dosth phone bot's dialer for 6 pm the evening before (`tools/dosth_bridge.py add-reminder`). Cancelling a booking cancels that call.
+- **SMS are recorded, not sent:** no SMS gateway is connected yet.
+- **Dosth data** (all calls, transcripts, callers) is read by `tools/dosth_bridge.py export` from the phone bot's SQLite file and `calls/` folder (`DOSTH_DIR`, `DOSTH_BRIDGE`).
+
+The phone bot reports each call's end to `POST /api/phone/end`; `/api/phone/*` must stay on localhost. Only `/admin*` and `/api/admin/*` are exposed through Caddy.

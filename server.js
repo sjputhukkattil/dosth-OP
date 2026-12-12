@@ -10,6 +10,7 @@ import { Calls, seed } from './src/calls.js';
 import { sarvamReady, speechToText, textToSpeech, KeyNotSet } from './src/voice.js';
 import * as D from './src/dates.js';
 import * as phone from './src/phone-api.js';
+import * as admin from './src/admin.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -23,8 +24,8 @@ if (store.isEmpty() && process.env.DEMO_SEED !== '0') seed(calls);
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 
-function send(res, status, body) {
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+function send(res, status, body, extra = {}) {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra });
   res.end(JSON.stringify(body));
 }
 
@@ -101,8 +102,26 @@ const routes = {
   },
   // For the Dosth phone line (see integrations/dosth-phone/).
   'POST /api/phone/slots': async (req) => phone.findSlots({ hospitals, store }, await readJson(req)),
-  'POST /api/phone/book': async (req) => phone.book({ hospitals, store, calls }, await readJson(req)),
+  'POST /api/phone/book': async (req) => {
+    const r = phone.book({ hospitals, store, calls }, await readJson(req));
+    if (r.ok) await admin.planReminder(store, hospitals, r.booking_id); // the real call the evening before (2026-12-12)
+    return r;
+  },
   'POST /api/phone/live': async (req) => phone.liveLine({ store }, await readJson(req)),
+  'POST /api/phone/end': async (req) => phone.endCall({ store }, await readJson(req)),
+
+  // Admin panel (2026-12-12). Every route but login checks the session; see ADMIN_ROUTES below.
+  'POST /api/admin/login': async (req) => admin.login(req, await readJson(req)),
+  'POST /api/admin/logout': () => admin.logout(),
+  'GET /api/admin/me': (req) => ({ role: req.session.role }),
+  'GET /api/admin/data': (req) => admin.data(req.session.role, { hospitals, store }),
+  'POST /api/admin/slots': async (req) => admin.slots({ hospitals, store }, await readJson(req)),
+  'POST /api/admin/book': async (req) => admin.book({ hospitals, store, calls }, await readJson(req)),
+  'POST /api/admin/followups/:id/done': async (req, { id }) => admin.followupDone({ store }, id, await readJson(req)),
+  'POST /api/admin/followups/:id/reopen': (req, { id }) => admin.followupReopen({ store }, id),
+  'POST /api/admin/holidays': async (req) => admin.addHoliday({ hospitals, store }, await readJson(req)),
+  'POST /api/admin/holidays/:id/delete': (req, { id }) => admin.deleteHoliday({ store }, id),
+  'POST /api/admin/bookings/:id/cancel': (req, { id }) => admin.cancelBooking({ store }, id),
   'POST /api/demo/reset': () => { store.reset(); seed(calls); return { ok: true }; },
 };
 
@@ -119,12 +138,14 @@ function match(method, url) {
 }
 
 function serveStatic(req, res, url) {
+  if (url === '/admin') { res.writeHead(302, { location: '/admin/' }); return res.end(); }
+  if (url === '/admin/') url = '/admin/index.html';
   const file = path.normalize(path.join(ROOT, 'public', url === '/' ? 'index.html' : url));
   if (!file.startsWith(path.join(ROOT, 'public')) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
     res.writeHead(404, { 'content-type': 'text/plain' });
     return res.end('Not found');
   }
-  res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
+  res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache', 'x-frame-options': 'DENY', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
   fs.createReadStream(file).pipe(res);
 }
 
@@ -133,11 +154,24 @@ const server = http.createServer(async (req, res) => {
   if (!url.startsWith('/api/')) return serveStatic(req, res, url);
   const m = match(req.method, url);
   if (!m) return send(res, 404, { error: 'Unknown API route.' });
+  if (url.startsWith('/api/admin/') && url !== '/api/admin/login') {
+    req.session = admin.session(req);
+    if (!req.session) return send(res, 401, { error: 'Please log in.' });
+    // The demo login only looks; every change needs the admin login.
+    if (req.method !== 'GET' && req.session.role !== 'admin' && url !== '/api/admin/logout') {
+      return send(res, 403, { error: 'The demo login is read-only.' });
+    }
+    if (req.method === 'POST' && !String(req.headers['content-type'] || '').includes('application/json')) {
+      return send(res, 415, { error: 'JSON only.' });
+    }
+  }
   try {
     const out = await m.handler(req, m.params);
     const status = out?.status || 200;
+    const headers = out?.headers || {};
     if (out && out.status) delete out.status;
-    send(res, status, out);
+    if (out && out.headers) delete out.headers;
+    send(res, status, out, headers);
   } catch (err) {
     if (err instanceof KeyNotSet) return send(res, 503, { error: `${err.key} not set`, keyNotSet: err.key });
     console.error(err);

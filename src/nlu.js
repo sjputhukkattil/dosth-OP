@@ -13,7 +13,8 @@ const DEPARTMENTS = {
 
 const HOSPITALS = {
   kmch: ['മെഡിക്കൽ കോളേജ', 'മെഡിക്കല് കോളേജ', 'മെഡിക്കൽ കോളജ', 'medical college', 'mch', 'medical'],
-  beach: ['ബീച്ച', 'ജനറൽ ആശുപത്രി', 'ജനറല് ആശുപത്രി', 'beach', 'general hospital'],
+  nilavu: ['നിലാവ', 'nilavu', 'nilav', 'മാവൂർ റോഡ', 'mavoor'],
+  sahya: ['സഹ്യ', 'sahya', 'സഹ്യാ', 'കല്ലായി', 'kallai', 'multispeciality', 'മൾട്ടി'],
 };
 
 const WEEKDAYS = [

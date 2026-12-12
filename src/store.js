@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-const EMPTY = () => ({ bookings: [], sms: [], reminders: [], calls: [] });
+// holidays: closures added from the admin panel; followups: calls a person must return (2026-12-12).
+const EMPTY = () => ({ bookings: [], sms: [], reminders: [], calls: [], holidays: [], followups: [] });
 
 export class Store {
   constructor(file) {
@@ -39,6 +40,13 @@ export class Store {
     this.data[kind].push(row);
     this.save();
     return row;
+  }
+
+  remove(kind, id) {
+    const before = this.data[kind].length;
+    this.data[kind] = this.data[kind].filter((r) => r.id !== id);
+    if (this.data[kind].length !== before) this.save();
+    return this.data[kind].length !== before;
   }
 
   update(kind, id, patch) {

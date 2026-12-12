@@ -1,31 +1,63 @@
 {
-  "_note": "DEMO DATA. Made-up OP days, times and token limits for the prototype. Not connected to any real hospital system.",
+  "_note": "DEMO DATA. Made-up OP days, times, doctors, token limits and hospital closures. Nilavu and Sahya are fictional hospitals. Not connected to any real hospital system.",
   "city": "Kozhikode",
   "hospitals": [
     {
       "id": "kmch",
       "name": "Government Medical College, Kozhikode",
       "ml": "കോഴിക്കോട് മെഡിക്കൽ കോളേജ്",
+      "area": "Medical College, Kozhikode",
+      "kind": "Government",
+      "fictional": false,
+      "phone": null,
       "departments": {
-        "eye": { "days": [2, 5], "times": ["09:00", "10:00", "11:00", "14:00"], "perSlot": 10 },
-        "diabetes": { "days": [1, 4], "times": ["09:00", "10:00", "11:00"], "perSlot": 12 },
-        "cardiology": { "days": [3], "times": ["09:00", "10:00", "14:00"], "perSlot": 8 },
-        "ortho": { "days": [6], "times": ["09:00", "10:00", "11:00"], "perSlot": 10 },
-        "general": { "days": [1, 2, 3, 4, 5, 6], "times": ["08:00", "09:00", "10:00", "11:00", "14:00"], "perSlot": 15 }
+        "eye": { "doctor": "OP Unit I", "days": [2, 5], "times": ["09:00", "10:00", "11:00", "14:00"], "perSlot": 10 },
+        "diabetes": { "doctor": "OP Unit I", "days": [1, 4], "times": ["09:00", "10:00", "11:00"], "perSlot": 12 },
+        "cardiology": { "doctor": "OP Unit II", "days": [3], "times": ["09:00", "10:00", "14:00"], "perSlot": 8 },
+        "ortho": { "doctor": "OP Unit I", "days": [6], "times": ["09:00", "10:00", "11:00"], "perSlot": 10 },
+        "general": { "doctor": "OP Unit III", "days": [1, 2, 3, 4, 5, 6], "times": ["08:00", "09:00", "10:00", "11:00", "14:00"], "perSlot": 15 }
       }
     },
     {
-      "id": "beach",
-      "name": "Government General Hospital (Beach Hospital), Kozhikode",
-      "ml": "കോഴിക്കോട് ബീച്ച് ആശുപത്രി",
+      "id": "nilavu",
+      "name": "Nilavu Hospital, Mavoor Road",
+      "ml": "നിലാവ് ഹോസ്പിറ്റൽ, മാവൂർ റോഡ്",
+      "area": "Mavoor Road, Kozhikode",
+      "kind": "Private (fictional)",
+      "fictional": true,
+      "phone": null,
       "departments": {
-        "eye": { "days": [1, 4], "times": ["09:00", "10:00"], "perSlot": 8 },
-        "diabetes": { "days": [2, 5], "times": ["09:00", "10:00", "11:00"], "perSlot": 10 },
-        "cardiology": { "days": [4], "times": ["10:00", "11:00"], "perSlot": 6 },
-        "ortho": { "days": [3], "times": ["09:00", "10:00", "14:00"], "perSlot": 8 },
-        "general": { "days": [1, 2, 3, 4, 5, 6], "times": ["08:00", "09:00", "10:00", "11:00"], "perSlot": 15 }
+        "eye": { "doctor": "Dr. Anjali Menon", "days": [1, 3, 5], "times": ["09:30", "10:30", "11:30"], "perSlot": 8 },
+        "diabetes": { "doctor": "Dr. Faisal Rahman", "days": [2, 4, 6], "times": ["09:00", "10:00", "16:00"], "perSlot": 10 },
+        "cardiology": { "doctor": "Dr. Thomas Varghese", "days": [1, 4], "times": ["10:00", "11:00", "17:00"], "perSlot": 6 },
+        "ortho": { "doctor": "Dr. Lakshmi Nair", "days": [2, 5], "times": ["09:00", "10:00", "11:00"], "perSlot": 8 },
+        "general": { "doctor": "Dr. Suresh Kumar", "days": [1, 2, 3, 4, 5, 6], "times": ["08:30", "09:30", "10:30", "16:00", "17:00"], "perSlot": 12 }
+      }
+    },
+    {
+      "id": "sahya",
+      "name": "Sahya Multispeciality Hospital, Kallai",
+      "ml": "സഹ്യ മൾട്ടിസ്പെഷ്യാലിറ്റി ഹോസ്പിറ്റൽ, കല്ലായി",
+      "area": "Kallai, Kozhikode",
+      "kind": "Private (fictional)",
+      "fictional": true,
+      "phone": null,
+      "departments": {
+        "eye": { "doctor": "Dr. Rahul Das", "days": [2, 6], "times": ["09:00", "10:00", "11:00"], "perSlot": 8 },
+        "diabetes": { "doctor": "Dr. Shabna Ashraf", "days": [1, 3, 5], "times": ["09:00", "10:00", "11:00"], "perSlot": 10 },
+        "cardiology": { "doctor": "Dr. George Mathew", "days": [2, 5], "times": ["10:00", "11:00", "15:00"], "perSlot": 6 },
+        "ortho": { "doctor": "Dr. Vinod Krishnan", "days": [1, 4], "times": ["09:00", "10:00", "15:00"], "perSlot": 8 },
+        "general": { "doctor": "Dr. Meera Pillai", "days": [1, 2, 3, 4, 5, 6], "times": ["08:00", "09:00", "10:00", "15:00", "16:00"], "perSlot": 12 }
       }
     }
+  ],
+  "holidays": [
+    { "date": "2026-12-19", "name": "Doctors' training day (OP closed)", "hospitals": ["sahya"] },
+    { "date": "2026-12-25", "name": "Christmas", "hospitals": "all" },
+    { "date": "2026-12-31", "name": "Year-end stock-taking (OP closed)", "hospitals": ["nilavu"] },
+    { "date": "2027-01-02", "name": "Mannam Jayanthi", "hospitals": "all" },
+    { "date": "2027-01-26", "name": "Republic Day", "hospitals": "all" },
+    { "date": "2027-03-26", "name": "Good Friday", "hospitals": "all" }
   ],
   "departmentNames": {
     "eye": { "en": "Eye (Ophthalmology)", "ml": "കണ്ണ്" },
