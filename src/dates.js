@@ -58,5 +58,5 @@ export function timeMl(t) {
   return `${part} ${h12}${m ? '.' + String(m).padStart(2, '0') : ''} മണിക്ക്`;
 }
 
-// "9000000101" -> "9 0 0 0 0, 0 0 1 0 1" so the voice reads it digit by digit.
+// "9847012345" -> "9 8 4 7 0, 1 2 3 4 5" so the voice reads it digit by digit.
 export const spellPhone = (p) => `${p.slice(0, 5).split('').join(' ')}, ${p.slice(5).split('').join(' ')}`;

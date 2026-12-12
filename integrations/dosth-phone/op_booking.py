@@ -13,12 +13,9 @@ Only Python's standard library is used: no new packages.
 """
 
 import asyncio
-import itertools
 import json
 import os
-import threading
 import urllib.request
-import uuid
 
 from pipecat.adapters.schemas.function_schema import FunctionSchema
 
@@ -51,25 +48,6 @@ async def call(path: str, body: dict) -> dict:
     return await asyncio.to_thread(_post, path, body)
 
 
-class LiveTranscript(list):
-    """Dosth's normal transcript list, which also sends each caller/agent line to the
-    family screen as it happens (fire and forget, in a thread: never slows the call)."""
-
-    def __init__(self, caller_phone):
-        super().__init__()
-        self.live_id = uuid.uuid4().hex[:12]
-        self.caller_phone = caller_phone
-        self._seq = itertools.count(1)
-
-    def append(self, line):
-        super().append(line)
-        for prefix, who in (("CALLER: ", "elder"), ("AGENT: ", "dosth")):
-            if isinstance(line, str) and line.startswith(prefix) and line[len(prefix):].strip():
-                body = {"live_id": self.live_id, "phone": self.caller_phone, "who": who,
-                        "text": line[len(prefix):].strip(), "seq": next(self._seq)}
-                threading.Thread(target=_post, args=("/api/phone/live", body), daemon=True).start()
-
-
 def register(llm, caller_phone: str, transcript: list) -> None:
     """Add the two tools to this call's brain. caller_phone is the caller ID."""
 
@@ -82,8 +60,6 @@ def register(llm, caller_phone: str, transcript: list) -> None:
 
     async def op_book(params):
         a = dict(params.arguments)
-        if getattr(transcript, "live_id", None):
-            a["live_id"] = transcript.live_id  # attach the booking to the live call
         a.setdefault("phone", caller_phone)  # caller ID unless the caller gave another number
         if not a.get("phone"):
             a["phone"] = caller_phone
@@ -94,20 +70,6 @@ def register(llm, caller_phone: str, transcript: list) -> None:
 
     llm.register_function("op_find_slots", op_find_slots, timeout_secs=TIMEOUT_SECS + 2)
     llm.register_function("op_book", op_book, timeout_secs=TIMEOUT_SECS + 2)
-
-
-# Optional: OP_BOOKING_GREETING=1 makes Dosth open every incoming call with the booking
-# question instead of its usual friendly small talk (for demos of the booking flow).
-GREETING_FIRST = ENABLED and os.getenv("OP_BOOKING_GREETING", "") == "1"
-
-
-def greeting_instruction(name=None) -> str:
-    who = f" {name}" if name else ""
-    return (
-        f"Greet the caller{who} in one short Malayalam sentence: say namaskaram, that you are Dosth, "
-        "and ask which doctor and which government hospital they want to book an OP visit at. "
-        "No small talk: do not ask about food, health, weather or how their day is."
-    )
 
 
 FLOW = (

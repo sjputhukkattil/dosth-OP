@@ -80,9 +80,9 @@ export class Calls {
 // conversations through the same booking engine.
 export function seed(calls) {
   const scripts = [
-    { phone: '9000000101', lines: ['എനിക്ക് മെഡിക്കൽ കോളേജിൽ കണ്ണ് ഡോക്ടറെ കാണണം', 'എന്റെ പേര് രാധ', 'എഴുപത്തിരണ്ട് വയസ്സ്', 'അതെ', 'ശരി', 'അതെ, മകൻ', '9 0 0 0 0 0 0 1 0 2', 'ശരി'] },
-    { phone: '9000000201', lines: ['ഷുഗർ ഡോക്ടറെ കാണണം, ബീച്ച് ആശുപത്രി', 'കുമാരൻ', '68', 'ശരി', 'വേണ്ട', 'രാവിലെ മതി', 'ശരി', 'മകൾ', '9 0 0 0 0 0 0 2 0 2', 'അതെ'] },
-    { phone: '9000000301', lines: ['heart doctor next week, medical college', 'my name is Mary Joseph', '75', 'yes', 'ok', 'no'] },
+    { phone: '9847012345', lines: ['എനിക്ക് മെഡിക്കൽ കോളേജിൽ കണ്ണ് ഡോക്ടറെ കാണണം', 'എന്റെ പേര് രാധ', 'എഴുപത്തിരണ്ട് വയസ്സ്', 'അതെ', 'ശരി', 'അതെ, മകൻ', '9 8 4 7 0 5 4 3 2 1', 'ശരി'] },
+    { phone: '9895011111', lines: ['ഷുഗർ ഡോക്ടറെ കാണണം, ബീച്ച് ആശുപത്രി', 'കുമാരൻ', '68', 'ശരി', 'വേണ്ട', 'രാവിലെ മതി', 'ശരി', 'മകൾ', '9 4 4 7 3 2 1 0 9 8', 'അതെ'] },
+    { phone: '9746055555', lines: ['heart doctor next week, medical college', 'my name is Mary Joseph', '75', 'yes', 'ok', 'no'] },
   ];
   for (const s of scripts) {
     const { callId } = calls.start({ callerPhone: s.phone, channel: 'demo' });

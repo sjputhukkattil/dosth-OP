@@ -36,13 +36,6 @@ SARVAM_API_KEY=your_key docker compose up --build
 
 **Safety rules:** Dosth never gives medical advice ("please ask the doctor about medicines"). Words such as "chest pain" or "can't breathe" end the booking and say **call 108 now**. After 4 failed tries, Dosth asks a family member to call back with the elder.
 
-
-## On a real phone line (Dosth)
-The same engine already runs behind the **Dosth phone number**, a Malayalam voice assistant that elders call from any phone. `integrations/dosth-phone/` contains the bridge:
-- `op_booking.py` gives Dosth's brain two tools, `op_find_slots` and `op_book`, which call `/api/phone/slots` and `/api/phone/book`. The brain does the talking, while the days, slots and tokens always come from this app, so nothing is invented. The caller's own number (caller ID) is used for the SMS, so no digits need to be spoken.
-- Each line of the call is streamed to `/api/phone/live`. The centre panel switches to **"Live call · on the phone line"** and shows the conversation as it happens, and the booking appears on the family screen at the same moment.
-- It is off unless `OP_BOOKING_URL` is set. Setup steps are in `integrations/dosth-phone/SETUP.md`.
-
 ## The family screen (main screen)
 It is for children living away and for the Dosth team, not for the elder:
 - **Bookings:** token, elder, hospital, department, date and time, and which family member was told
@@ -76,7 +69,6 @@ It is for children living away and for the Dosth team, not for the elder:
 | POST | `/api/reminders/:id/call` | Run the reminder call |
 | POST | `/api/voice/stt?lang=ml-IN` | Audio to text (Sarvam; `503 key not set` without a key) |
 | POST | `/api/voice/tts` | `{text}` to Malayalam audio (Sarvam) |
-| POST | `/api/phone/slots`, `/api/phone/book`, `/api/phone/live` | For the Dosth phone line (see above) |
 | POST | `/api/demo/reset` | Reset the demo data |
 
 ## Tests

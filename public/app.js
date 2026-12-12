@@ -323,6 +323,7 @@ document.querySelectorAll('.tab').forEach((b) => (b.onclick = () => {
 }));
 $('#panel').onclick = (e) => { const b = e.target.closest('[data-remind]'); if (b) playReminder(b.dataset.remind, b); };
 $('#resetBtn').onclick = async () => { await api('/api/demo/reset', {}); seen = new Set(); loadedOnce = false; refresh(); };
+if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => {};
 
 (async () => {
   config = await api('/api/config');
