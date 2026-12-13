@@ -313,8 +313,14 @@ export function book({ hospitals, store, calls }, q) {
 }
 
 // Cancel from the phone (2026-12-13): read back the caller's latest upcoming booking,
-// cancel it only after a clear yes. "Move" = cancel, then book again.
+// cancel it only after a clear yes. Only up to 12 hours before the visit; changing the
+// day or time is not offered (2026-12-13, Sreejith).
 const cancelAsks = new Map(); // phone -> { id, at }
+export const CANCEL_MIN_HOURS = 12;
+// Hours from now (IST) to a booking's date and time; both strings are IST wall time.
+export function hoursUntil(date, time, now = D.nowIST()) {
+  return (Date.parse(`${date}T${time}:00Z`) - Date.parse(`${now.replace(' ', 'T')}:00Z`)) / 3.6e6;
+}
 export async function cancel({ hospitals, store }, q, cancelBooking) {
   const phone = N.findPhone(String(q.phone || ''));
   if (!phone) return err('No caller number on this call.');
@@ -328,6 +334,13 @@ export async function cancel({ hospitals, store }, q, cancelBooking) {
       say_ml: 'ഈ നമ്പറിൽ വരാനുള്ള ബുക്കിംഗ് ഒന്നും കാണുന്നില്ല.' };
   }
   const w = bookingWords(hospitals, b);
+  if (hoursUntil(b.date, b.time) < CANCEL_MIN_HOURS) {
+    cancelAsks.delete(phone);
+    return { ok: false, too_late: true, status: 200,
+      note: 'Not cancelled: less than 12 hours before the visit. Changing the day or time is not possible either.',
+      say_en: `Sorry, a booking can only be cancelled up to ${CANCEL_MIN_HOURS} hours before the visit. Your booking is ${w.en}, so it can no longer be cancelled.`,
+      say_ml: `ക്ഷമിക്കണം, ഡോക്ടറെ കാണുന്നതിന് ${CANCEL_MIN_HOURS} മണിക്കൂർ മുൻപ് വരെ മാത്രമേ ബുക്കിംഗ് ക്യാൻസൽ ചെയ്യാൻ പറ്റൂ. നിങ്ങളുടെ ബുക്കിംഗ് ${w.ml} ആണ്, അതുകൊണ്ട് ഇനി ക്യാൻസൽ ചെയ്യാൻ പറ്റില്ല.` };
+  }
   const ask = {
     en: `Shall I cancel this booking: ${b.name}, ${w.en}? Please say yes or no.`,
     ml: `ഈ ബുക്കിംഗ് ക്യാൻസൽ ചെയ്യട്ടെ: ${b.name}, ${w.ml}? അതെ, അല്ലെങ്കിൽ വേണ്ട എന്ന് പറയൂ.`,
@@ -355,8 +368,8 @@ export async function cancel({ hospitals, store }, q, cancelBooking) {
   const live = q.live_id ? store.list('calls').find((c) => c.liveId === String(q.live_id)) : null;
   if (live) store.update('calls', live.id, { cancelledBookingId: b.id });
   return { ok: true, cancelled: true, token: b.token, status: 200,
-    say_en: `Cancelled: ${w.en}. If you want another day, I can book it now.`,
-    say_ml: `ക്യാൻസൽ ചെയ്തു: ${w.ml}. വേറെ ദിവസം വേണമെങ്കിൽ ഇപ്പോൾ ബുക്ക് ചെയ്യാം.` };
+    say_en: `Cancelled: ${w.en}.`,
+    say_ml: `ക്യാൻസൽ ചെയ്തു: ${w.ml}.` };
 }
 
 // Dosth could not understand the caller after two tries: it does not guess. A

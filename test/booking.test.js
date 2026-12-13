@@ -290,3 +290,17 @@ test('a call that ends without a booking raises no alert when the number already
   assert.equal(phone.endCall({ store }, { live_id: 'a3', phone: '9847033333', secs: 50, turns: 4 }).outcome, 'cancelled a booking');
   assert.equal(open(), 0);
 });
+
+test('cancel only up to 12 hours before the visit', async () => {
+  assert.equal(phone.hoursUntil('2026-12-15', '10:00', '2026-12-14 22:00'), 12);
+  assert.ok(phone.hoursUntil('2026-12-15', '10:00', '2026-12-14 22:01') < 12);
+  const store = new Store(null);
+  // A booking later "today" (DEMO_TODAY) at 00:00 has already passed: too late.
+  store.add('bookings', { phone: '9847044444', status: 'booked', date: process.env.DEMO_TODAY, time: '00:00', token: 3, name: 'Ravi', hospital: 'Nilavu Hospital, Mavoor Road', hospitalMl: 'നിലാവ്', dept: 'eye', createdAt: '2026-11-29 10:00' });
+  let called = false;
+  const r = await phone.cancel({ hospitals, store }, { phone: '9847044444' }, async () => { called = true; return { ok: true }; });
+  assert.equal(r.too_late, true);
+  assert.match(r.say_en, /only be cancelled up to 12 hours/);
+  assert.equal(called, false);
+  assert.equal(store.list('bookings')[0].status, 'booked');
+});

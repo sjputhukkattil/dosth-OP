@@ -75,6 +75,10 @@ GATE_PROMPT = """BOOKING LINE ONLY. These rules come before everything else in t
   to call one zero eight (108) immediately. Do not start a booking.
 - If you asked "Shall I end the call?" and the caller agrees, say one short goodbye ("ബൈ" / "bye").
 - You cannot search the web, give weather or set reminders on this line.
+- Changing a booking's day or time (reschedule, "move it to tomorrow") is NOT possible. It is on topic,
+  so do not call off_topic: say kindly "ക്ഷമിക്കണം, ബുക്കിംഗിന്റെ ദിവസമോ സമയമോ മാറ്റാൻ പറ്റില്ല."
+  ("Sorry, the day or time of a booking cannot be changed.") Cancelling is possible only up to 12 hours
+  before the visit: if they want to cancel, call op_cancel (the system checks the 12 hours).
 - Never say you are about to do something ("ഇപ്പോൾ ബുക്ക് ചെയ്യാം", "നോക്കട്ടെ", "I'll book it now"):
   call the tool in the same reply instead. Never end a reply without either a question or a tool call.
 - When a tool result says spoken_to_caller, the system already said it: do not repeat it.
@@ -210,7 +214,7 @@ def register(llm, caller_phone: str, transcript: list, save_profile=None, tts=No
         transcript.append(f"OP SLOTS: {json.dumps(a, ensure_ascii=False)} -> "
                           f"{[s.get('say_en') for s in result.get('slots', [])] or result.get('error') or result.get('note')}")
         if result.get("already_booked"):
-            await reply(params, result, "Offer to cancel or move it if they want.")
+            await reply(params, result, "If they ask, they can cancel it (up to 12 hours before); the day or time cannot be changed.")
             return
         await params.result_callback(result)
 
@@ -245,7 +249,7 @@ def register(llm, caller_phone: str, transcript: list, save_profile=None, tts=No
         a = {"phone": caller_phone, "live_id": getattr(transcript, "live_id", None)}
         result = await cancel(a)
         await reply(params, result, "Wait for the caller's answer." if result.get("needs_confirmation") else
-                    "If they want another day, book it the usual way." if result.get("cancelled") else "")
+                    "" if result.get("cancelled") else "")
 
     async def cancel(a: dict) -> dict:
         result = await call("/api/phone/cancel", a)
@@ -503,7 +507,7 @@ def opening(name=None, caller_phone=None, heard_intro=False) -> str:
         today = _post("/api/phone/today", {"phone": caller_phone}, timeout=1.0)
         if today.get("booked_today") and today.get("say_ml"):
             who = f"നമസ്കാരം {name}! " if name else "നമസ്കാരം! "
-            return (who + today["say_ml"] + " ബുക്കിംഗ് ക്യാൻസൽ ചെയ്യാനോ മാറ്റാനോ ആണെങ്കിൽ പറഞ്ഞോളൂ.")
+            return (who + today["say_ml"] + " ക്യാൻസൽ ചെയ്യണമെങ്കിൽ പറഞ്ഞോളൂ.")
     if name:  # returning caller: by name, no profile questions
         return f"ഹലോ {name}! ഇന്നത്തെ ബുക്കിംഗ് നിങ്ങൾക്കാണോ, വേറെ ആർക്കെങ്കിലുമാണോ?"
     return hello + "നിങ്ങളുടെ പേര് എന്താണ്?"
@@ -530,7 +534,8 @@ FLOW = (
     "(without confirmed): do not confirm the change yourself. "
     "NEVER ask for a phone number or for a son's or daughter's number; never read a number out. "
     "Cancel: call op_cancel (the system reads the booking back and takes the yes). "
-    "Move: call op_cancel first; after it is cancelled, book the new day the usual way. "
+    "Cancel is possible only up to 12 hours before the visit (the system checks it). "
+    "Changing the day or time of a booking (reschedule) is not possible: say so kindly; do not offer it. "
     "If you cannot understand the caller after two tries at any question, call op_handoff. "
     "Never invent a day, time or token. Never give medical advice. "
     "Chest pain, breathing trouble or fainting: tell them to call 108 now."
@@ -580,8 +585,9 @@ def tools_schema_items():
         ),
         FunctionSchema(
             name="op_cancel",
-            description=("Cancel the caller's upcoming OP booking (the latest one on this number), or the first "
-                         "step of moving it. The system reads it back and takes the caller's yes itself."),
+            description=("Cancel the caller's upcoming OP booking (the latest one on this number). Allowed only up to "
+                         "12 hours before the visit; the system checks that, reads it back and takes the caller's yes itself. "
+                         "Not for changing the day or time: that is not possible."),
             properties={},
             required=[],
         ),
