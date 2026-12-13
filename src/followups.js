@@ -10,6 +10,7 @@ export const LABELS = {
   ai_silent: 'AI went silent',
   reminder_failed: 'Reminder call failed',
   emergency: 'Emergency words',
+  needs_help: 'Dosth could not understand: call back to book',
 };
 
 export function raise(store, { key, type, phone = null, name = null, reason = '', at = null, ref = null }) {

@@ -9,7 +9,9 @@ export function today() {
 }
 
 export function nowIST() {
-  return new Date(Date.now() + IST_MS).toISOString().slice(0, 16).replace('T', ' ');
+  const t = new Date(Date.now() + IST_MS).toISOString().slice(0, 16).replace('T', ' ');
+  // Same day as today() in a demo, so "booked today" agrees with it.
+  return process.env.DEMO_TODAY ? `${process.env.DEMO_TODAY}${t.slice(10)}` : t;
 }
 
 const toUTC = (d) => new Date(`${d}T00:00:00Z`);

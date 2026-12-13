@@ -29,10 +29,79 @@ function resolve(hospitals, q) {
 
 const err = (message) => ({ ok: false, error: message, status: 400 });
 
+// Read-backs waiting for the caller's yes, by live call id (or phone). In memory:
+// a restart only means the bot reads the details back once more.
+const readBacks = new Map();
+// Slots offered on each live call: a phone booking must be one of them, so the AI
+// can never book a slot it made up (2026-12-12). After a restart there is no list,
+// and the normal checks (OP day, OP time, holiday, room left) still apply.
+const offered = new Map();
+// "... also gets the SMS": son -> മകനും (to the son too).
+const ALSO_ML = { son: 'മകനും', daughter: 'മകൾക്കും', wife: 'ഭാര്യയ്ക്കും', husband: 'ഭർത്താവിനും', grandchild: 'കൊച്ചുമക്കൾക്കും', neighbour: 'അയൽക്കാരനും', family: 'വീട്ടുകാർക്കും' };
+
+// ---------- one booking a day per number (2026-12-12, Sreejith) ----------
+// A caller who already booked today hears that booking again instead of a new one.
+export function bookedToday(store, phone) {
+  if (!phone) return null;
+  const t = D.today();
+  return store.list('bookings')
+    .filter((b) => b.phone === phone && b.status === 'booked' && String(b.createdAt || '').slice(0, 10) === t)
+    .at(-1) || null;
+}
+
+function bookingWords(hospitals, b) {
+  const dept = hospitals.departmentNames[b.dept];
+  return {
+    en: `${b.hospital}, ${dept.en} OP, ${D.dateEn(b.date)} at ${D.timeEn(b.time)}, token number ${b.token}`,
+    ml: `${b.hospitalMl}, ${dept.ml} OP, ${D.dateMl(b.date)} ${D.timeMl(b.time)}, ടോക്കൺ നമ്പർ ${b.token}`,
+  };
+}
+
+function alreadyBooked(hospitals, b) {
+  const w = bookingWords(hospitals, b);
+  return {
+    ok: false,
+    already_booked: true,
+    status: 409,
+    booking: { date: b.date, time: b.time, token: b.token, hospital: b.hospital, department: b.dept },
+    error: 'This number already made a booking today. Do not book again: say say_ml to the caller.',
+    say_en: `You already have a booking from this number today: ${w.en}. Sorry, only one booking a day can be made on one number.`,
+    say_ml: `ഈ നമ്പറിൽ ഇന്ന് ഒരു ബുക്കിംഗ് ഉണ്ട്: ${w.ml}. ക്ഷമിക്കണം, ഒരു നമ്പറിൽ ഒരു ദിവസം ഒരു ബുക്കിംഗ് മാത്രമേ ചെയ്യാൻ പറ്റൂ.`,
+  };
+}
+
+// Asked by the bot as the call opens, so the greeting can say it straight away.
+export function callerToday({ hospitals, store }, q) {
+  const phone = N.findPhone(String(q.phone || ''));
+  const b = bookedToday(store, phone);
+  if (!b) return { ok: true, booked_today: false };
+  const { booking, say_en, say_ml } = alreadyBooked(hospitals, b);
+  return { ok: true, booked_today: true, booking, say_en, say_ml };
+}
+
+// "10", "10:00", "10.30", "10 am", "2 pm", "2" (= 2 pm: no OP at 2 am) -> "HH:MM".
+export function parseTime(v) {
+  const m = String(v || '').trim().toLowerCase().match(/^(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?$/);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = Number(m[2] || 0);
+  if (m[3] === 'pm' && h < 12) h += 12;
+  if (m[3] === 'am' && h === 12) h = 0;
+  if (!m[3] && h >= 1 && h <= 6) h += 12;
+  if (h > 23 || min > 59) return null;
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+}
+
+const minutes = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+
 export function findSlots({ hospitals, store }, q) {
   const { dept, hospitalId } = resolve(hospitals, q);
   if (!dept) return err('Unknown department. Use one of: eye, diabetes, cardiology, ortho, general.');
   if (!hospitalId) return err('Unknown hospital. Use: kmch (Govt Medical College), nilavu (Nilavu Hospital, Mavoor Road) or sahya (Sahya Multispeciality, Kallai).');
+  if (q.source !== 'manual') {
+    const done = bookedToday(store, N.findPhone(String(q.phone || '')));
+    if (done) return alreadyBooked(hospitals, done);
+  }
   const call = new BookingCall({ hospitals, store });
   call.slots.dept = dept;
   call.slots.hospitalId = hospitalId;
@@ -41,22 +110,59 @@ export function findSlots({ hospitals, store }, q) {
   const wd = DAY_NAMES.indexOf(String(q.weekday || '').toLowerCase());
   if (wd !== -1) call.prefs.weekday = wd;
   if (['morning', 'afternoon'].includes(q.part_of_day)) call.prefs.part = q.part_of_day;
-  if (q.all) call.maxSlots = 40;
+  call.maxSlots = 60; // every time on the next days, not just the first 12 slots
 
   const info = call.deptInfo();
   const h = call.hospital();
   const names = hospitals.departmentNames[dept];
-  // One slot per day, nearest first: easy for a voice to offer one at a time.
-  const seen = new Set();
   const found = call.findSlots();
   const closed = call.closed.slice(0, 3).map((c) => ({ date: c.date, name: c.name, say_en: D.dateEn(c.date), say_ml: D.dateMl(c.date) }));
-  // The admin panel's manual booking asks for every slot (all: true); the voice gets one per day.
-  const picked = q.all ? found.slice(0, 40) : found.filter((s) => !seen.has(s.date) && seen.add(s.date)).slice(0, 3);
-  const slots = picked.map((s) => ({
+  const sayIt = (s) => ({
     date: s.date, time: s.time, token: s.token,
     say_en: `${D.dateEn(s.date)} at ${D.timeEn(s.time)}`,
     say_ml: `${D.dateMl(s.date)} ${D.timeMl(s.time)}`,
+  });
+  // The admin panel's manual booking asks for every slot (all: true).
+  if (q.all) return { ok: true, slots: found.slice(0, 40).map(sayIt), closed_days: closed, doctor: info.doctor || null };
+
+  // The voice: one slot per day, nearest day first, at the time the caller asked
+  // for (or the closest free time that day). Before 2026-12-12 it was always the
+  // earliest time, so "10 o'clock?" got "only 8 am" while 10:00 was empty.
+  const wanted = parseTime(q.time);
+  const byDay = new Map();
+  for (const s of found) (byDay.get(s.date) || byDay.set(s.date, []).get(s.date)).push(s);
+  const days = [...byDay.values()].slice(0, 3);
+  const pick = (list) => (wanted
+    ? [...list].sort((a, b) => Math.abs(minutes(a.time) - minutes(wanted)) - Math.abs(minutes(b.time) - minutes(wanted)) || a.time.localeCompare(b.time))[0]
+    : list[0]);
+  const slots = days.map((list) => sayIt(pick(list)));
+  const dayTimes = days.map((list) => ({
+    date: list[0].date,
+    say_en: D.dateEn(list[0].date),
+    say_ml: D.dateMl(list[0].date),
+    free_times: list.map((s) => s.time),
+    free_times_en: list.map((s) => D.timeEn(s.time)).join(', '),
+    free_times_ml: list.map((s) => D.timeMl(s.time)).join(', '),
   }));
+
+  let note;
+  if (!slots.length) {
+    note = `No free slot for that choice. ${names.en} OP days are ${info.days.map(D.dayNameEn).join(', ')}; OP times are ${info.times.map(D.timeEn).join(', ')}.`;
+  } else if (wanted && !info.times.includes(wanted)) {
+    note = `This OP has no ${D.timeEn(wanted)} time. Its times are ${info.times.map(D.timeEn).join(', ')}. Say so, then offer the first slot (the nearest time).`;
+  } else if (wanted && slots[0].time !== wanted) {
+    note = `${D.timeEn(wanted)} is full on ${slots[0].say_en.split(' at ')[0]}. Offer the first slot (the nearest free time), or another day from day_times that has ${D.timeEn(wanted)}.`;
+  } else {
+    note = 'Offer the first slot. If the caller wants another time or day, choose it from day_times (every free time on each day) and offer that. Never say a time is not free if day_times lists it.';
+  }
+  if (closed.length) note += ` OP is closed on ${closed.map((c) => `${c.say_en} (${c.name})`).join(', ')}: if the caller asks for that day, say it is a holiday.`;
+
+  if (q.live_id) {
+    const k = String(q.live_id);
+    const set = offered.get(k) || new Set();
+    for (const s of found) set.add(`${hospitalId}|${dept}|${s.date}|${s.time}`);
+    offered.set(k, set);
+  }
   return {
     ok: true,
     hospital: { id: hospitalId, name: h.name, ml: h.ml },
@@ -65,9 +171,10 @@ export function findSlots({ hospitals, store }, q) {
     closed_days: closed,
     op_days_en: info.days.map(D.dayNameEn).join(', '),
     op_days_ml: info.days.map(D.dayNameMl).join(', '),
+    op_times_en: info.times.map(D.timeEn).join(', '),
     slots,
-    note: (slots.length ? 'Offer the first slot. If the caller says no, offer the next one.' : `No free slot for that choice. ${names.en} OP days are ${info.days.map(D.dayNameEn).join(', ')}.`)
-      + (closed.length ? ` OP is closed on ${closed.map((c) => `${c.say_en} (${c.name})`).join(', ')}: if the caller asks for that day, say it is a holiday.` : ''),
+    day_times: dayTimes,
+    note,
   };
 }
 
@@ -80,12 +187,17 @@ export function book({ hospitals, store, calls }, q) {
   const phone = N.findPhone(String(q.phone || ''));
   if (!name) return err('name is required.');
   if (!(age >= 1 && age <= 120)) return err('age is required (a number).');
-  if (!phone) return err('phone must be a 10-digit Indian mobile number.');
+  if (!phone) return err(q.source === 'manual' ? 'phone must be a 10-digit Indian mobile number.'
+    : 'No caller number on this call, so the booking cannot be made. Ask the caller to call again from their own mobile.');
+  if (q.source !== 'manual') {
+    const done = bookedToday(store, phone);
+    if (done) return alreadyBooked(hospitals, done);
+  }
 
   const call = new BookingCall({ hospitals, store, callerPhone: phone });
   Object.assign(call.slots, { dept, hospitalId, name, age, phone, phoneOk: true });
   const info = call.deptInfo();
-  if (!info.days.includes(D.weekday(q.date)) || !info.times.includes(q.time) || q.date <= D.today()) {
+  if (!info.days.includes(D.weekday(q.date)) || !info.times.includes(q.time) || q.date <= D.today() || q.date > D.addDays(D.today(), 60)) {
     return err('That is not an open OP slot. Call find slots again and offer one of those.');
   }
   const hol = holidayOn(hospitals, store, hospitalId, q.date);
@@ -94,6 +206,66 @@ export function book({ hospitals, store, calls }, q) {
   call.source = manual ? 'manual (admin)' : 'phone (Dosth line)';
   call.bookedBy = manual ? String(q.booked_by || 'admin').slice(0, 40) : 'Dosth AI';
   if (manual) return manualBook({ hospitals, store }, call, q);
+
+  // Read everything back before booking (2026-12-12, Sreejith). The first op_book
+  // for these details only returns the read-back; the booking is made when the bot
+  // calls again with the same details and confirmed=true after the caller said yes.
+  // So the AI cannot skip the read-back or book details it never read out.
+  if (store.countBooked(hospitalId, dept, q.date, q.time) >= info.perSlot) {
+    return err('That time just filled up. Call find slots again.');
+  }
+  const offer = q.live_id ? offered.get(String(q.live_id)) : null;
+  if (offer && !offer.has(`${hospitalId}|${dept}|${q.date}|${q.time}`)) {
+    return err('That slot was not offered on this call. Call op_find_slots and offer one of its slots.');
+  }
+  const famPhoneAsked = N.findPhone(String(q.family_phone || ''));
+  const famRel = famPhoneAsked ? (N.findRelation(N.normalize(String(q.family_relation || ''))) || 'family') : null;
+  const sig = JSON.stringify([hospitalId, dept, q.date, q.time, name, age, phone, famPhoneAsked]);
+  const key = String(q.live_id || phone);
+  const held = readBacks.get(key);
+  const fresh = held && held.sig === sig && Date.now() - held.at < 15 * 60 * 1000;
+  const names = hospitals.departmentNames[dept];
+  const h = call.hospital();
+  const doc = info.doctor && /^Dr/.test(info.doctor) ? info.doctor : null; // "OP Unit I" is not a name to read out
+  const readBack = {
+    en: `Let me check: ${name}, ${age} years. ${h.name}, ${names.en} OP${doc ? `, ${doc}` : ''}, ${D.dateEn(q.date)} at ${D.timeEn(q.time)}. The booking will be on this number${famRel ? `, and your ${famRel} will also get the SMS` : ''}. Is that right? Shall I book it?`,
+    ml: `ഒന്ന് ഉറപ്പാക്കട്ടെ: ${name}, ${age} വയസ്സ്. ${h.ml}, ${names.ml} OP${doc ? `, ${doc}` : ''}, ${D.dateMl(q.date)} ${D.timeMl(q.time)}. ബുക്കിംഗ് ഈ നമ്പറിൽ ആണ്${famRel ? `, ${ALSO_ML[famRel] || ALSO_ML.family} SMS അയക്കും` : ''}. ഇത് ശരിയാണോ? ബുക്ക് ചെയ്യട്ടെ?`,
+  };
+  const liveRec = q.live_id ? store.list('calls').find((c) => c.liveId === String(q.live_id)) : null;
+  if (!(q.confirmed === true || q.confirmed === 'true') || !fresh) {
+    for (const [k, v] of readBacks) if (Date.now() - v.at > 15 * 60 * 1000) readBacks.delete(k);
+    readBacks.set(key, { sig, at: Date.now(), lineCount: liveRec ? liveRec.lines.length : 0, misses: 0 });
+    return {
+      ok: false, needs_confirmation: true, status: 200,
+      note: 'Not booked yet. Read say_ml to the caller exactly. When they answer, call op_book again with the same details, confirmed=true and caller_answer = their exact words. If they change anything, call op_book with the new details and without confirmed.',
+      say_en: readBack.en, say_ml: readBack.ml,
+    };
+  }
+  // The yes is judged here, from what the caller said after the read-back (the
+  // live transcript), not from the AI's reading of it. caller_answer is used only
+  // when the transcript line has not arrived.
+  const after = liveRec ? liveRec.lines.filter((l, i) => i >= held.lineCount && l.who === 'elder').map((l) => l.ml) : [];
+  const answer = after.length ? after.join(' ') : String(q.caller_answer || ''); // every fragment since the read-back
+  const verdict = N.clearYes(N.normalize(answer));
+  if (verdict === 'no') {
+    readBacks.delete(key);
+    return { ok: false, caller_said_no: true, status: 200, note: 'Not booked: the caller said no. Ask what to change (day, time, name or age), then call op_book with the new details.' };
+  }
+  if (verdict !== 'yes') {
+    held.misses += 1;
+    held.lineCount = liveRec ? liveRec.lines.length : 0;
+    if (held.misses >= 2) {
+      readBacks.delete(key);
+      return handoff({ store }, { live_id: q.live_id, phone, name, reason: `Could not get a clear yes to: ${readBack.en} Caller said: "${answer.slice(0, 120)}".` });
+    }
+    return {
+      ok: false, needs_confirmation: true, status: 200,
+      note: 'Not booked: the answer was not a clear yes. Say say_ml, then call op_book again with confirmed=true and caller_answer.',
+      say_en: `Sorry, I did not catch that. ${readBack.en} Please say yes or no.`,
+      say_ml: `ക്ഷമിക്കണം, മനസ്സിലായില്ല. ${readBack.ml.replace('ഒന്ന് ഉറപ്പാക്കട്ടെ: ', '')} അതെ, അല്ലെങ്കിൽ വേണ്ട എന്ന് പറയൂ.`,
+    };
+  }
+  readBacks.delete(key);
 
   // Keep a record on the family screen, marked as a phone call.
   const live = q.live_id ? store.list('calls').find((c) => c.liveId === String(q.live_id)) : null;
@@ -118,13 +290,36 @@ export function book({ hospitals, store, calls }, q) {
   if (!live) calls.log(rec.id, 'dosth', { ml: reply.ml.split(' വീട്ടിൽ')[0], en: reply.en.split(' Shall I')[0] });
   store.update('calls', rec.id, { outcome: 'booked', bookingId: b.id });
   F.closeForBooking(store, phone, b.id, 'Dosth AI');
+  // Token first, so a call that ends early still gave it (2026-12-12: the 5-minute
+  // limit cut the 18:07 call before the token was said). No phone number is read
+  // out: the booking and its SMS go to the number the caller is calling from.
+  const bn = hospitals.departmentNames[b.dept];
   return {
     ok: true,
     token: b.token,
     booking_id: b.id,
     family_told: Boolean(famPhone),
-    say_en: `Booked. ${b.hospital}, ${b.deptName} OP, ${D.dateEn(b.date)} at ${D.timeEn(b.time)}. Token number ${b.token}. SMS sent${famPhone ? ' to you and your family' : ''}. I will call you the evening before. Bring your old prescription.`,
-    say_ml: `ബുക്ക് ചെയ്തു. ${b.hospitalMl}, ${hospitals.departmentNames[b.dept].ml} OP, ${D.dateMl(b.date)} ${D.timeMl(b.time)}. ടോക്കൺ നമ്പർ ${b.token}. SMS അയച്ചിട്ടുണ്ട്. തലേദിവസം വൈകിട്ട് ഞാൻ വിളിച്ച് ഓർമ്മിപ്പിക്കാം. പഴയ കുറിപ്പടി എടുക്കാൻ മറക്കരുത്.`,
+    say_en: `Booked. Your token number is ${b.token}. ${b.hospital}, ${bn.en} OP, ${D.dateEn(b.date)} at ${D.timeEn(b.time)}. The booking is made on this number, and I have sent the details by SMS${famPhone ? ' to you and your family' : ''}. I will call you the evening before. Please bring your old prescription.`,
+    say_ml: `ബുക്ക് ചെയ്തു. ടോക്കൺ നമ്പർ ${b.token}. ${b.hospitalMl}, ${bn.ml} OP, ${D.dateMl(b.date)} ${D.timeMl(b.time)}. ഈ നമ്പറിലാണ് ബുക്കിംഗ്, വിവരങ്ങൾ SMS ആയി അയച്ചിട്ടുണ്ട്. തലേദിവസം വൈകിട്ട് ഞാൻ വിളിച്ച് ഓർമ്മിപ്പിക്കാം. പഴയ കുറിപ്പടി എടുക്കാൻ മറക്കരുത്.`,
+  };
+}
+
+// Dosth could not understand the caller after two tries: it does not guess. A
+// person on the team calls back and finishes the booking (2026-12-12).
+export function handoff({ store }, q) {
+  const liveId = String(q.live_id || '').slice(0, 40);
+  const phone = N.findPhone(String(q.phone || '')) || null;
+  const rec = liveId ? store.list('calls').find((c) => c.liveId === liveId) : null;
+  F.raise(store, {
+    key: `help:${liveId || phone}`, type: 'needs_help', phone, name: q.name || rec?.name || null, ref: rec?.id || null,
+    reason: String(q.reason || 'Dosth could not understand the caller.').slice(0, 300),
+  });
+  if (rec) store.update('calls', rec.id, { outcome: 'handed to a person' });
+  return {
+    ok: false, handed_off: true, status: 200,
+    note: 'Not booked. Say say_ml, then end the call politely. Do not try to book again on this call.',
+    say_en: 'Sorry, I could not follow you clearly. Someone from our team will call you back on this number to finish the booking.',
+    say_ml: 'ക്ഷമിക്കണം, എനിക്ക് ശരിക്ക് മനസ്സിലായില്ല. ഞങ്ങളുടെ ടീമിലെ ഒരാൾ ഈ നമ്പറിലേക്ക് തിരിച്ചു വിളിച്ച് ബുക്കിംഗ് പൂർത്തിയാക്കി തരും.',
   };
 }
 
@@ -199,6 +394,8 @@ export function endCall({ store }, q) {
   } else if (q.silent) {
     outcome = 'AI silent';
     F.raise(store, { ...base, key: `silent:${liveId}`, type: 'ai_silent', reason: `The caller spoke but Dosth never answered (${secs}s call).` });
+  } else if (rec?.outcome === 'handed to a person') {
+    outcome = 'handed to a person'; // its "needs help" item is already raised
   } else if (!booked && direction === 'in' && (callerSpoke || secs >= 8)) {
     F.raise(store, { ...base, key: `unfinished:${liveId}`, type: 'booking_unfinished',
       reason: callerSpoke ? `Call ended without a booking after ${secs}s, ${turns} turn(s).` : `Hung up after ${secs}s without saying anything.` });

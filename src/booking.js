@@ -87,7 +87,7 @@ export class BookingCall {
         if (this.prefs.part === 'morning' && hour >= 12) return;
         if (this.prefs.part === 'afternoon' && hour < 12) return;
         const taken = this.store.countBooked(this.slots.hospitalId, this.slots.dept, day, time);
-        if (taken < info.perSlot) out.push({ date: day, time, token: slotIndex * info.perSlot + taken + 1 });
+        if (taken < info.perSlot) out.push({ date: day, time, token: nextToken(this.store, this.slots.hospitalId, this.slots.dept, day, time, slotIndex * info.perSlot) });
       });
     }
     return out;
@@ -140,7 +140,7 @@ export class BookingCall {
     const taken = this.store.countBooked(this.slots.hospitalId, this.slots.dept, slot.date, slot.time);
     if (taken >= info.perSlot) return this.offerSlot(say('ക്ഷമിക്കണം, ആ സമയം ഇപ്പോൾ നിറഞ്ഞു.', 'Sorry, that time just filled up.'));
     const s = this.slots;
-    const token = info.times.indexOf(slot.time) * info.perSlot + taken + 1;
+    const token = nextToken(this.store, s.hospitalId, s.dept, slot.date, slot.time, info.times.indexOf(slot.time) * info.perSlot);
     this.booking = this.store.add('bookings', {
       createdAt: D.nowIST(), name: s.name, age: s.age, phone: s.phone,
       hospitalId: s.hospitalId, hospital: this.hospital().name, hospitalMl: this.hospital().ml,
@@ -306,6 +306,17 @@ export class BookingCall {
     const h = hint || say('ക്ഷമിക്കണം, ഒന്നുകൂടി പറയാമോ?', 'Sorry, could you say that again?');
     return say(`${h.ml} ${this.last ? this.last.ml : ''}`.trim(), `${h.en} ${this.last ? this.last.en : ''}`.trim());
   }
+}
+
+// Lowest token in this slot's range that nobody holds. Counting bookings gave a
+// token twice after a cancellation (stress test 2026-12-12: 21, 22, 23, cancel 21 -> 23 again).
+export function nextToken(store, hospitalId, dept, date, time, base) {
+  const held = new Set(store.list('bookings')
+    .filter((b) => b.status !== 'cancelled' && b.hospitalId === hospitalId && b.dept === dept && b.date === date && b.time === time)
+    .map((b) => b.token));
+  let token = base + 1;
+  while (held.has(token)) token += 1;
+  return token;
 }
 
 export function reminderScript(b, h) {

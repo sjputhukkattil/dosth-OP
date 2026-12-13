@@ -25,7 +25,7 @@ Voice OP booking for elders in Kozhikode, plus the admin panel. Plain Node (no p
 - SMS are only recorded, not sent (no gateway yet).
 
 ## Test
-`node --test test/booking.test.js` (11 tests; `npm test` uses a glob that fails on Windows only).
+`node --test test/booking.test.js` (16 tests; `npm test` uses a glob that fails on Windows only).
 Local run with throwaway data: set `PORT`, `DEMO_SEED=0`, `DATA_FILE`, `ADMIN_PASSWORD`, `DEMO_PASSWORD`, `SESSION_SECRET`, and optionally `DOSTH_DIR` + `DOSTH_BRIDGE="python tools/dosth_bridge.py"` pointing at a fake bot folder; then `node server.js` and open `/admin/`.
 
 ## Deploy (after Sreejith says yes)
@@ -36,6 +36,8 @@ Local run with throwaway data: set `PORT`, `DEMO_SEED=0`, `DATA_FILE`, `ADMIN_PA
 5. Bot changes go to `/opt/caller-agent` (owner `caller`) and restart only with `sudo bash /opt/caller-agent/deploy/safe-restart.sh`.
 6. Log what was done in the bot repo's `PROGRESS.md`.
 
-## State on 2026-12-12 (evening)
-- Local `main` is **2 commits ahead of GitHub, not pushed** (waiting for Sreejith): `1d8ffb9` server sync, `290d4fc` admin panel + hospitals + holidays + needs-a-human.
-- Not yet tested on a real phone call: holiday answer, end-of-call report, reminder planned from a phone booking. Live panel not yet checked logged in.
+## State on 2026-12-13
+- Local `main` is **ahead of GitHub, not pushed** (waiting for Sreejith). Booking hardening is committed locally in both repos and **not deployed**.
+- Booking rules now live in code (`src/phone-api.js`): phone = caller ID only; one booking a day per number; read-back of everything before booking; the yes is judged from the caller's transcript words (`clearYes` in `src/nlu.js`); two unclear answers -> handoff to a person (`/api/phone/handoff`, follow-up type `needs_help`); only slots offered on this call can be booked; read-back and offered-slot state is in memory (lost on restart).
+- Open: SMS not actually sent but the bot says it was (needs a gateway + DLT); landline numbers; holiday added over existing bookings; bad JSON gives 500; 7 old live-panel calls stuck "on the phone" and the 30 Nov reminder still "scheduled"; whole-file writes of `db.json`.
+- Not yet tested on a real phone call: everything above, plus holiday answer and end-of-call report.

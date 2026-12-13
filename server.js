@@ -104,9 +104,13 @@ const routes = {
   'POST /api/phone/slots': async (req) => phone.findSlots({ hospitals, store }, await readJson(req)),
   'POST /api/phone/book': async (req) => {
     const r = phone.book({ hospitals, store, calls }, await readJson(req));
-    if (r.ok) await admin.planReminder(store, hospitals, r.booking_id); // the real call the evening before (2026-12-12)
+    // The real call the evening before (2026-12-12). Planned after the reply, not
+    // before it: a slow plan made the bot time out on a booking that was made.
+    if (r.ok) setImmediate(() => admin.planReminder(store, hospitals, r.booking_id).catch((e) => console.error(e)));
     return r;
   },
+  'POST /api/phone/handoff': async (req) => phone.handoff({ store }, await readJson(req)),
+  'POST /api/phone/today': async (req) => phone.callerToday({ hospitals, store }, await readJson(req)),
   'POST /api/phone/live': async (req) => phone.liveLine({ store }, await readJson(req)),
   'POST /api/phone/end': async (req) => phone.endCall({ store }, await readJson(req)),
 

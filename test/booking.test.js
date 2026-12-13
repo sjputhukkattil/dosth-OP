@@ -8,6 +8,7 @@ import { BookingCall } from '../src/booking.js';
 import { Store } from '../src/store.js';
 import * as N from '../src/nlu.js';
 import * as phone from '../src/phone-api.js';
+import { Calls } from '../src/calls.js';
 
 const hospitals = JSON.parse(fs.readFileSync(new URL('../data/hospital.json', import.meta.url), 'utf8'));
 process.env.DEMO_TODAY = '2026-11-30'; // a Monday
@@ -121,4 +122,111 @@ test('calls that need a human raise one follow-up each, and a booking closes the
   assert.equal(r.ok, true);
   const open = store.list('followups').filter((f) => f.status === 'open').map((f) => f.type).sort();
   assert.deepEqual(open, ['ai_error', 'emergency']); // emergencies stay open for a person to check
+});
+
+// ---------- 2026-12-12: from the 18:07 test call and the stress test ----------
+
+test('the voice can ask for a time: 10 am is offered when it is free, with every free time per day', () => {
+  const store = new Store(null);
+  const plain = phone.findSlots({ hospitals, store }, { department: 'general', hospital: 'kmch' });
+  assert.equal(plain.slots[0].time, '08:00'); // no wish: earliest
+  assert.deepEqual(plain.day_times[0].free_times, ['08:00', '09:00', '10:00', '11:00', '14:00']);
+  const ten = phone.findSlots({ hospitals, store }, { department: 'general', hospital: 'kmch', time: '10' });
+  assert.equal(ten.slots[0].time, '10:00');
+  assert.equal(ten.slots[0].date, '2026-12-01');
+  const half = phone.findSlots({ hospitals, store }, { department: 'eye', hospital: 'nilavu', time: '10:00' });
+  assert.match(half.note, /no 10 am time/); // Nilavu eye runs at 9:30, 10:30, 11:30
+  assert.equal(phone.parseTime('2'), '14:00');
+  assert.equal(phone.parseTime('10.30 am'), '10:30');
+  assert.equal(phone.parseTime('ten'), null);
+});
+
+test('one booking a day per number: a second try repeats the first booking', () => {
+  const store = new Store(null);
+  const ctx = { hospitals, store, calls: new Calls({ hospitals, store }) };
+  const details = { department: 'general', hospital: 'kmch', date: '2026-12-01', time: '10:00', name: 'Radha', age: 72, phone: '9847012345', live_id: 'x' };
+  phone.book(ctx, details); // read-back first
+  const first = phone.book(ctx, { ...details, confirmed: true, caller_answer: 'ശരി' });
+  assert.equal(first.ok, true);
+  assert.match(first.say_ml, /^ബുക്ക് ചെയ്തു\. ടോക്കൺ നമ്പർ/); // token first
+  assert.doesNotMatch(first.say_ml, /\d \d \d/); // the number is never read out
+  const slots = phone.findSlots({ hospitals, store }, { department: 'eye', hospital: 'kmch', phone: '9847012345' });
+  assert.equal(slots.already_booked, true);
+  assert.match(slots.say_ml, /ഒരു ദിവസം ഒരു ബുക്കിംഗ് മാത്രമേ/);
+  const again = phone.book({ hospitals, store }, { department: 'eye', hospital: 'kmch', date: '2026-12-04', time: '09:00', name: 'Radha', age: 72, phone: '+91 98470 12345' });
+  assert.equal(again.ok, false);
+  assert.equal(again.already_booked, true);
+  assert.equal(store.list('bookings').length, 1);
+  assert.equal(phone.callerToday({ hospitals, store }, { phone: '9847012345' }).booked_today, true);
+  assert.equal(phone.callerToday({ hospitals, store }, { phone: '9895011111' }).booked_today, false);
+  // Staff booking by hand for the same number is still allowed.
+  const manual = phone.book({ hospitals, store }, { department: 'eye', hospital: 'kmch', date: '2026-12-04', time: '09:00', name: 'Radha', age: 72, phone: '9847012345', source: 'manual' });
+  assert.equal(manual.ok, true);
+  // No caller number: no booking, and a clear line for the bot.
+  const anon = phone.book({ hospitals, store }, { department: 'eye', hospital: 'kmch', date: '2026-12-04', time: '09:00', name: 'X', age: 70 });
+  assert.match(anon.error, /No caller number/);
+});
+
+test('a cancelled token is reused, never handed out twice; far-future dates are refused', () => {
+  const store = new Store(null);
+  const book = (n, p) => phone.book({ hospitals, store }, { department: 'eye', hospital: 'kmch', date: '2026-12-01', time: '11:00', name: n, age: 70, phone: p, source: 'manual' });
+  const [a, b, c] = [book('A', '9847000001'), book('B', '9847000002'), book('C', '9847000003')];
+  assert.deepEqual([a.token, b.token, c.token], [21, 22, 23]);
+  store.update('bookings', a.booking_id, { status: 'cancelled' });
+  const d = book('D', '9847000004');
+  assert.equal(d.token, 21);
+  const far = phone.book({ hospitals, store }, { department: 'eye', hospital: 'kmch', date: '2030-01-01', time: '09:00', name: 'F', age: 70, phone: '9847000005', source: 'manual' });
+  assert.equal(far.ok, false);
+});
+
+test('everything is read back before a phone booking; the booking needs the same details and a yes', () => {
+  const store = new Store(null);
+  const ctx = { hospitals, store, calls: new Calls({ hospitals, store }) };
+  const d = { department: 'eye', hospital: 'nilavu', date: '2026-12-02', time: '10:30', name: 'Radha', age: 72, phone: '9847012345', live_id: 'rb', family_relation: 'son', family_phone: '9847054321' };
+  // Straight to confirmed=true without a read-back: not booked, read-back returned.
+  const skipped = phone.book(ctx, { ...d, confirmed: true, caller_answer: 'ശരി' });
+  assert.equal(skipped.needs_confirmation, true);
+  assert.equal(store.list('bookings').length, 0);
+  for (const part of [/Radha, 72 വയസ്സ്/, /നിലാവ്|Nilavu/, /Dr\. Anjali Menon/, /ബുധനാഴ്ച, ഡിസംബർ 2 രാവിലെ 10\.30 മണിക്ക്/, /ഈ നമ്പറിൽ/, /മകനും SMS/]) assert.match(skipped.say_ml, part);
+  assert.doesNotMatch(skipped.say_ml, /9847|9 8 4 7/); // no number read out
+  // Caller changed the time: the old read-back does not count.
+  const changed = phone.book(ctx, { ...d, time: '11:30', confirmed: true, caller_answer: 'ശരി' });
+  assert.equal(changed.needs_confirmation, true);
+  // Unclear answers ("ആ", "10 മണിക്ക് okay") are not a yes.
+  const unclear = phone.book(ctx, { ...d, time: '11:30', confirmed: true, caller_answer: 'ആ' });
+  assert.equal(unclear.needs_confirmation, true);
+  assert.match(unclear.say_ml, /^ക്ഷമിക്കണം, മനസ്സിലായില്ല/);
+  // A clear yes books it.
+  const done = phone.book(ctx, { ...d, time: '11:30', confirmed: true, caller_answer: 'അതെ, ബുക്ക് ചെയ്തോ' });
+  assert.equal(done.ok, true);
+  assert.equal(store.list('bookings')[0].time, '11:30');
+  assert.equal(store.list('sms').length, 2); // elder + son
+});
+
+test('the yes is taken from the caller\'s own words; two unclear answers go to a person; no made-up slots', () => {
+  const store = new Store(null);
+  const ctx = { hospitals, store, calls: new Calls({ hospitals, store }) };
+  const live = (who, text, seq) => phone.liveLine({ store }, { live_id: 'h1', phone: '9895011111', who, text, seq });
+  live('elder', 'കണ്ണ് ഡോക്ടർ, മെഡിക്കൽ കോളേജ്', 1);
+  phone.findSlots({ hospitals, store }, { department: 'eye', hospital: 'kmch', live_id: 'h1', phone: '9895011111' });
+  const d = { department: 'eye', hospital: 'kmch', date: '2026-12-01', time: '09:00', name: 'Ammu', age: 80, phone: '9895011111', live_id: 'h1' };
+  // A slot never offered on this call is refused.
+  const madeUp = phone.book(ctx, { ...d, date: '2026-12-29' });
+  assert.match(madeUp.error, /not offered/);
+  phone.book(ctx, d); // read-back
+  // The caller said "ആ"; the AI claims "yes": the transcript wins.
+  live('elder', 'ആ', 2);
+  const r1 = phone.book(ctx, { ...d, confirmed: true, caller_answer: 'yes' });
+  assert.equal(r1.needs_confirmation, true);
+  live('elder', 'എന്താ?', 3);
+  const r2 = phone.book(ctx, { ...d, confirmed: true, caller_answer: 'yes' });
+  assert.equal(r2.handed_off, true);
+  assert.match(r2.say_ml, /തിരിച്ചു വിളിച്ച്/);
+  assert.equal(store.list('bookings').length, 0);
+  const help = store.list('followups').filter((f) => f.type === 'needs_help');
+  assert.equal(help.length, 1);
+  assert.equal(help[0].phone, '9895011111');
+  // End of call: no second "booking not finished" item for the same call.
+  phone.endCall({ store }, { live_id: 'h1', phone: '9895011111', direction: 'in', secs: 90, turns: 6 });
+  assert.equal(store.list('followups').length, 1);
 });

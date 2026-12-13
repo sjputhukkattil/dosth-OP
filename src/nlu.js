@@ -93,6 +93,20 @@ export function yesOrNo(t) {
   return null;
 }
 
+// The yes that makes a booking (2026-12-12): a plain yes or "book it", with no
+// grunt-only answer ("ഉം", "ആ") and nothing that changes the booking ("10 മണിക്ക് okay").
+const BOOK_IT = ['ബുക്ക് ചെയ്', 'book ചെയ്', 'book cheyy', 'book it', 'ചെയ്തോളൂ', 'ചെയ്തോ'];
+const GRUNTS = ['ഉം', 'ഉണ്ട്', 'ആ', 'മ്മ്', 'ഹ്മ്', 'mm', 'hmm'];
+export function clearYes(t) {
+  const yn = yesOrNo(t);
+  // "not" glued to a word: ശരിയല്ല, പറ്റില്ല, ചെയ്യണ്ട (but നല്ല = good).
+  if (yn === 'no' || /ല്ല|ണ്ട(?!്)/.test(t.replace(/നല്ല/g, '')) && !/ഉണ്ട/.test(t)) return 'no';
+  const words = t.split(' ').filter(Boolean);
+  if (!words.length || words.every((w) => GRUNTS.includes(w))) return null;
+  const changes = /\d/.test(t) || wantsMorning(t) || wantsAfternoon(t) || wantsNextWeek(t) || wantsTomorrow(t) || findWeekday(t) !== null;
+  return (yn === 'yes' || has(t, BOOK_IT)) && !changes ? 'yes' : null;
+}
+
 export const wantsMorning = (t) => has(t, MORNING);
 export const wantsAfternoon = (t) => has(t, AFTERNOON);
 export const wantsNextWeek = (t) => has(t, NEXT_WEEK);
