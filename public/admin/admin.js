@@ -76,7 +76,7 @@ function openDialog(html) {
 const dlgHead = (title, sub = '') => `<div class="dlg-head"><div><h3>${title}</h3>${sub ? `<div class="muted small">${sub}</div>` : ''}</div><button class="ghost small" data-close>Close</button></div>`;
 
 function transcriptHtml(lines) {
-  if (state.data?.transcriptsHidden) return '<div class="empty">🔒 Transcripts are hidden in the demo view, to protect callers\' privacy.</div>';
+  if (state.data?.transcriptsHidden) return '<div class="empty">Transcripts are hidden in the demo view, to protect callers\' privacy.</div>';
   if (!lines?.length) return '<div class="empty">No transcript lines.</div>';
   return `<div class="talk">${lines.map((l) => {
     const who = l.who === 'elder' || l.who === 'caller' ? 'Caller' : l.who === 'tool' ? 'Tool' : 'Dosth';
@@ -104,21 +104,41 @@ function renderTabs() {
   $('#tabs').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
     state.tab = b.dataset.tab;
     location.hash = state.tab;
-    render();
+    render(true);
   }));
 }
 
-function render() {
+function render(animate = false) {
   if (!TABS.some(([id, , a]) => id === state.tab && (!a || isAdmin()))) state.tab = 'overview';
   renderTabs();
   const views = { overview, followups, bookings, hospitals, holidays, opcalls, reminders, calls, callers };
-  $('#view').innerHTML = views[state.tab]();
+  const v = $('#view');
+  v.classList.toggle('animate', animate);
+  v.innerHTML = views[state.tab]();
   bind[state.tab]?.();
+  if (animate) countUp(v);
+}
+
+// Numbers count up when a tab opens (2026-12-13). Skipped for reduced-motion users.
+function countUp(root) {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  root.querySelectorAll('[data-count]').forEach((el) => {
+    const end = Number(el.dataset.count);
+    const suffix = el.dataset.suffix || '';
+    if (!end) return;
+    const t0 = performance.now();
+    const step = (now) => {
+      const p = Math.min(1, (now - t0) / 700);
+      el.textContent = Math.round(end * (1 - (1 - p) ** 3)) + suffix;
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
 }
 
 // ---------- views ----------
 // ---------- charts (plain SVG, no library) ----------
-const C = { brand: '#0f7b6c', team: '#cfc9b8', manual: '#e0a458', ok: '#1b7a3d', warn: '#d9822b', bad: '#b3261e', grey: '#a8a49a', violet: '#6b5ca5', blue: '#2f6fb3' };
+const C = { brand: '#0b4a36', team: '#bdbdbd', manual: '#111111', ok: '#0b4a36', warn: '#6f6f6f', bad: '#111111', grey: '#d0d0d0', violet: '#3d7a63', blue: '#8fb8a8' };
 const dayLabel = (d) => String(Number(d.slice(8, 10)));
 
 function stackedBars(series, keys, colors, names) {
@@ -132,7 +152,7 @@ function stackedBars(series, keys, colors, names) {
     const parts = keys.map((k, j) => {
       const h = y(s[k]);
       base -= h;
-      return h > 0 ? `<rect x="${x.toFixed(1)}" y="${base.toFixed(1)}" width="${(bw * 0.7).toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${colors[j]}"><title>${fmtDate(s.date)}: ${keys.map((kk, jj) => `${s[kk]} ${names[jj]}`).join(', ')}</title></rect>` : '';
+      return h > 0 ? `<rect x="${x.toFixed(1)}" y="${base.toFixed(1)}" width="${(bw * 0.7).toFixed(1)}" height="${h.toFixed(1)}" class="grow" style="animation-delay:${(i * 0.03).toFixed(2)}s" fill="${colors[j]}"><title>${fmtDate(s.date)}: ${keys.map((kk, jj) => `${s[kk]} ${names[jj]}`).join(', ')}</title></rect>` : '';
     }).join('');
     const total = keys.reduce((a, k) => a + s[k], 0);
     const label = total ? `<text x="${(x + bw * 0.35).toFixed(1)}" y="${(base - 4).toFixed(1)}" text-anchor="middle" class="v">${total}</text>` : '';
@@ -143,35 +163,27 @@ function stackedBars(series, keys, colors, names) {
     <div class="legend">${names.map((nm, j) => `<span><i style="background:${colors[j]}"></i>${nm}</span>`).join('')}</div>`;
 }
 
-const OUTCOME_COLORS = { booked: C.ok, 'not booked': C.warn, 'handed to a person': C.violet, 'AI error': C.bad, 'AI silent': C.bad, emergency: '#7a0b0b', ended: C.grey, 'on the phone': C.blue, 'already booked today': C.brand, 'cancelled a booking': C.manual };
-function donut(counts) {
+const OUTCOME_COLORS = { booked: '#0b4a36', 'not booked': '#6f6f6f', 'handed to a person': '#3d7a63', 'AI error': '#111111', 'AI silent': '#111111', emergency: '#000000', ended: '#d0d0d0', 'on the phone': '#8fb8a8', 'already booked today': '#5e9c84', 'cancelled a booking': '#a3a3a3' };
+function donut(counts) {  // a square, segmented 100% bar (no round shapes)
   const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
   const total = entries.reduce((a, [, n]) => a + n, 0);
   if (!total) return '<div class="empty small">No phone booking calls yet. They show up here as soon as someone calls.</div>';
-  const r = 54, L = 2 * Math.PI * r;
-  let off = 0;
-  const segs = entries.map(([k, n]) => {
-    const len = (L * n) / total;
-    const s = `<circle r="${r}" cx="80" cy="80" fill="none" stroke="${OUTCOME_COLORS[k] || C.grey}" stroke-width="22" stroke-dasharray="${len.toFixed(2)} ${(L - len).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 80 80)"><title>${esc(k)}: ${n}</title></circle>`;
-    off += len;
-    return s;
-  }).join('');
   const booked = counts.booked || 0;
-  return `<div class="donut"><svg viewBox="0 0 160 160" class="chart" role="img" aria-label="How phone booking calls ended">${segs}
-      <text x="80" y="78" text-anchor="middle" class="big">${Math.round((100 * booked) / total)}%</text><text x="80" y="98" text-anchor="middle" class="t">booked</text></svg>
+  return `<div class="share"><div class="big-n" data-count="${Math.round((100 * booked) / total)}" data-suffix="%">${Math.round((100 * booked) / total)}%</div><div class="muted small">of booking calls ended with a token</div>
+    <div class="segbar">${entries.map(([k, n], i) => `<i class="grow-x" style="width:${((100 * n) / total).toFixed(2)}%;background:${OUTCOME_COLORS[k] || C.grey};animation-delay:${(i * 0.08).toFixed(2)}s" title="${esc(k)}: ${n}"></i>`).join('')}</div>
     <div class="legend col">${entries.map(([k, n]) => `<span><i style="background:${OUTCOME_COLORS[k] || C.grey}"></i>${esc(k)} <b>${n}</b></span>`).join('')}</div></div>`;
 }
 
 function hbars(rows) {
   const max = Math.max(1, ...rows.map((r) => r.n));
-  return `<div class="hbars">${rows.map((r) => `<div class="hbar"><span>${esc(r.name)}</span><div class="track"><i style="width:${Math.max(2, (100 * r.n) / max)}%"></i></div><b>${r.n}</b></div>`).join('')}</div>`;
+  return `<div class="hbars">${rows.map((r) => `<div class="hbar"><span>${esc(r.name)}</span><div class="track"><i class="grow-x" style="width:${Math.max(2, (100 * r.n) / max)}%"></i></div><b>${r.n}</b></div>`).join('')}</div>`;
 }
 
 function fullness(days) {
   return `<div class="full">${days.map((d) => {
     const pct = d.cap ? Math.round((100 * d.booked) / d.cap) : 0;
     return `<div class="fday${d.closed && !d.cap ? ' closed' : ''}" title="${fmtDate(d.date)}: ${d.cap ? `${d.booked} of ${d.cap} tokens booked` : d.closed ? 'closed' : 'no OP'}">
-      <div class="col"><i style="height:${d.cap ? Math.max(3, pct) : 0}%"></i></div><b>${d.cap ? pct + '%' : d.closed ? 'shut' : '–'}</b><span>${fmtDate(d.date).split(',')[0]}<br>${dayLabel(d.date)}</span></div>`;
+      <div class="col"><i class="grow" style="height:${d.cap ? Math.max(3, pct) : 0}%"></i></div><b>${d.cap ? pct + '%' : d.closed ? 'shut' : '–'}</b><span>${fmtDate(d.date).split(',')[0]}<br>${dayLabel(d.date)}</span></div>`;
   }).join('')}</div>`;
 }
 
@@ -185,7 +197,7 @@ function overview() {
   const s = state.data.stats;
   const ch = state.data.charts;
   const t = state.data.today;
-  const stat = (n, l, hint = '', alert = false) => `<div class="card stat${alert ? ' alert' : ''}" ${hint ? `title="${esc(hint)}"` : ''}><div class="n">${n ?? '–'}</div><div class="l">${l}</div></div>`;
+  const stat = (n, l, hint = '', alert = false) => `<div class="card stat${alert ? ' alert' : ''}" ${hint ? `title="${esc(hint)}"` : ''}><div class="n" ${typeof n === 'number' ? `data-count="${n}"` : ''}>${n ?? '–'}</div><div class="l">${l}</div></div>`;
   const upcoming = state.data.bookings.filter((b) => b.status === 'booked' && b.date >= t).sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`)).slice(0, 6);
   const open = state.data.followups.filter((f) => f.status === 'open').slice(0, 4);
   const live = state.data.live || [];
@@ -193,13 +205,13 @@ function overview() {
   return `
     <section class="hero card">
       <div class="hero-text">
-        <div class="muted">${greeting()} 👋</div>
+        <div class="muted">${greeting()}</div>
         <h1>Today on the Dosth line</h1>
         <p class="lead"><b>${s.callsToday}</b> call${s.callsToday === 1 ? '' : 's'} today · <b>${s.bookingsToday}</b> booking${s.bookingsToday === 1 ? '' : 's'} made today · ${s.openFollowups ? `<b class="bad-t">${s.openFollowups}</b> need${s.openFollowups === 1 ? 's' : ''} a human` : 'nobody waiting for a human'}</p>
         <ol class="steps">
-          <li><span>📞</span><div><b>An elder calls</b><small>Any phone, in Malayalam or English. No app.</small></div></li>
-          <li><span>🏥</span><div><b>Dosth books the OP</b><small>Real slots, read back, a token number.</small></div></li>
-          <li><span>🔔</span><div><b>Reminder call</b><small>The evening before, at 6 pm.</small></div></li>
+          <li><span>01</span><div><b>An elder calls</b><small>Any phone, in Malayalam or English. No app.</small></div></li>
+          <li><span>02</span><div><b>Dosth books the OP</b><small>Real slots, read back, a token number.</small></div></li>
+          <li><span>03</span><div><b>Reminder call</b><small>The evening before, at 6 pm.</small></div></li>
         </ol>
       </div>
       <img src="/admin/elders.png" alt="Three elders outside a hospital; one books his OP visit on the phone">
@@ -223,7 +235,7 @@ function overview() {
         <h3 style="margin-top:1rem">Upcoming visits by hospital</h3>${hbars(ch.byHospital)}</div>
     </div>
     <div class="grid two" style="margin-top:1rem">
-      <div><h2>Needs a human</h2>${open.length ? open.map(fuCard).join('<div style="height:.5rem"></div>') : '<div class="card empty">🎉 Nothing waiting. Every call so far was handled by Dosth.</div>'}</div>
+      <div><h2>Needs a human</h2>${open.length ? open.map(fuCard).join('<div style="height:.5rem"></div>') : '<div class="card empty">Nothing waiting. Every call so far was handled by Dosth.</div>'}</div>
       <div><h2>Next OP visits</h2>${table(['When', 'Patient', 'Hospital · OP', 'Token'], upcoming.map((b) => `
         <tr class="click" data-booking="${esc(b.id)}" tabindex="0"><td class="nowrap">${fmtDate(b.date)}<span class="ml">${fmtTime(b.time)}</span></td>
         <td>${esc(b.name)} <span class="ml">${esc(b.age)} yrs${b.problem ? ' · ' + esc(b.problem) : ''}</span></td><td>${esc(b.hospital)}<span class="ml">${esc(deptName(b.dept))}${b.doctor ? ' · ' + esc(b.doctor) : ''}</span></td><td><b>${esc(b.token)}</b></td></tr>`), 'No upcoming visits yet. Bookings made on the phone appear here.')}</div>
@@ -254,7 +266,7 @@ function followups() {
       <select id="fuFilter"><option value="open">Open</option><option value="done">Done</option><option value="all">All</option></select>
       ${isAdmin() ? '<button id="newBook">New manual booking</button>' : ''}</div>
     <p class="muted small">Calls where the AI could not finish: booking not finished, AI error or silence, a reminder call that failed, or emergency words. Call the person back, then book by hand or mark it done.</p>
-    <div class="grid">${list.length ? list.map(fuCard).join('') : `<div class="card empty">${show === 'open' ? '🎉 Nobody is waiting for a call back. Calls the AI could not finish will appear here.' : 'Nothing here yet.'}</div>`}</div>`;
+    <div class="grid">${list.length ? list.map(fuCard).join('') : `<div class="card empty">${show === 'open' ? 'Nobody is waiting for a call back. Calls the AI could not finish will appear here.' : 'Nothing here yet.'}</div>`}</div>`;
 }
 
 function bookings() {
@@ -378,9 +390,9 @@ function callsList() {
       <td class="nowrap">${c.cost_rs != null ? '₹' + c.cost_rs.toFixed(2) : '–'}</td>
       <td>${c.booked ? '<span class="pill ok">booked</span> ' : c.op_booking ? '<span class="pill">OP</span> ' : ''}${!c.turns ? '<span class="pill warn">silent</span> ' : ''}<span class="small muted">${esc(c.tools.join(', '))}</span></td></tr>`);
   const pager = d.pages > 1 ? `<div class="pager">
-      <button class="ghost small" data-page="${d.page - 1}" ${d.page <= 1 ? 'disabled' : ''}>← Newer</button>
+      <button class="ghost small" data-page="${d.page - 1}" ${d.page <= 1 ? 'disabled' : ''}>Newer</button>
       <span class="muted small">Page ${d.page} of ${d.pages}</span>
-      <button class="ghost small" data-page="${d.page + 1}" ${d.page >= d.pages ? 'disabled' : ''}>Older →</button></div>` : '';
+      <button class="ghost small" data-page="${d.page + 1}" ${d.page >= d.pages ? 'disabled' : ''}>Older</button></div>` : '';
   return table(['When', 'Caller', 'Direction', 'Length', 'AI wait', 'Cost', 'What happened'], rows,
     'No call matches. Try another word, or clear the filters.') + pager;
 }
@@ -570,20 +582,22 @@ async function load() {
   const typing = document.activeElement && $('#view').contains(document.activeElement) && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
   if ($('#dlg').open || typing) { renderTabs(); return; } // do not pull the page from under someone typing
   if (state.tab === 'calls' && $('#clist')) { renderTabs(); loadCalls(); return; }
-  render();
+  render(Boolean(state.firstLoad));
+  state.firstLoad = false;
 }
 
 async function start() {
   try { await api('/api/admin/me'); } catch { return; }
   $('#login').hidden = true;
   $('#app').hidden = false;
+  state.firstLoad = true;
   await load();
 }
 
 // Back/forward and links with #tab switch the tab too.
 window.addEventListener('hashchange', () => {
   const t = location.hash.slice(1);
-  if (t && t !== state.tab && state.data) { state.tab = t; render(); }
+  if (t && t !== state.tab && state.data) { state.tab = t; render(true); }
 });
 setInterval(() => { if (!$('#app').hidden && document.visibilityState === 'visible') load(); }, 20000);
 start();
