@@ -253,6 +253,11 @@ export function book({ hospitals, store, calls }, q) {
     readBacks.delete(key);
     return { ok: false, caller_said_no: true, status: 200, note: 'Not booked: the caller said no. Ask "What should I change?" and change ONLY that part (keep everything else the same), then call op_book again without confirmed, to read it back again.' };
   }
+  // The bot's code asks with only_if_clear on every caller answer after a read-back
+  // (2026-12-13): an unclear answer is then left to the AI and is not counted as a miss.
+  if (verdict !== 'yes' && (q.only_if_clear === true || q.only_if_clear === 'true')) {
+    return { ok: false, unclear: true, status: 200, note: 'Not a clear yes or no. Nothing booked.' };
+  }
   if (verdict !== 'yes') {
     held.misses += 1;
     held.lineCount = liveRec ? liveRec.lines.length : 0;
@@ -305,6 +310,50 @@ export function book({ hospitals, store, calls }, q) {
     say_en: `Booked. Your token number is ${b.token}. ${b.hospital}, ${bn.en} OP, ${D.dateEn(b.date)} at ${D.timeEn(b.time)}. The booking is made on this number, and I have sent the details by SMS${famPhone ? ' to you and your family' : ''}. I will call you the evening before. Please bring your old prescription.`,
     say_ml: `ബുക്ക് ചെയ്തു. ടോക്കൺ നമ്പർ ${b.token}. ${b.hospitalMl}, ${bn.ml} OP, ${D.dateMl(b.date)} ${D.timeMl(b.time)}. ഈ നമ്പറിലാണ് ബുക്കിംഗ്, വിവരങ്ങൾ SMS ആയി അയച്ചിട്ടുണ്ട്. തലേദിവസം വൈകിട്ട് ഞാൻ വിളിച്ച് ഓർമ്മിപ്പിക്കാം. പഴയ കുറിപ്പടി എടുക്കാൻ മറക്കരുത്.`,
   };
+}
+
+// Cancel from the phone (2026-12-13): read back the caller's latest upcoming booking,
+// cancel it only after a clear yes. "Move" = cancel, then book again.
+const cancelAsks = new Map(); // phone -> { id, at }
+export async function cancel({ hospitals, store }, q, cancelBooking) {
+  const phone = N.findPhone(String(q.phone || ''));
+  if (!phone) return err('No caller number on this call.');
+  const upcoming = store.list('bookings')
+    .filter((b) => b.phone === phone && b.status === 'booked' && b.date >= D.today())
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  const b = upcoming.at(-1);
+  if (!b) {
+    return { ok: false, none: true, status: 200,
+      say_en: 'I cannot find an upcoming booking on this number.',
+      say_ml: 'ഈ നമ്പറിൽ വരാനുള്ള ബുക്കിംഗ് ഒന്നും കാണുന്നില്ല.' };
+  }
+  const w = bookingWords(hospitals, b);
+  const ask = {
+    en: `Shall I cancel this booking: ${b.name}, ${w.en}? Please say yes or no.`,
+    ml: `ഈ ബുക്കിംഗ് ക്യാൻസൽ ചെയ്യട്ടെ: ${b.name}, ${w.ml}? അതെ, അല്ലെങ്കിൽ വേണ്ട എന്ന് പറയൂ.`,
+  };
+  const held = cancelAsks.get(phone);
+  const fresh = held && held.id === b.id && Date.now() - held.at < 15 * 60 * 1000;
+  if (!(q.confirmed === true || q.confirmed === 'true') || !fresh) {
+    cancelAsks.set(phone, { id: b.id, at: Date.now() });
+    return { ok: false, needs_confirmation: true, status: 200, say_en: ask.en, say_ml: ask.ml,
+      note: 'Not cancelled yet. The read-back is said to the caller; cancel only after a clear yes.' };
+  }
+  const verdict = N.clearYes(N.normalize(String(q.caller_answer || '')));
+  if (verdict === 'no') {
+    cancelAsks.delete(phone);
+    return { ok: false, caller_said_no: true, status: 200, say_en: 'Okay, I have not cancelled it.', say_ml: 'ശരി, ക്യാൻസൽ ചെയ്തിട്ടില്ല.' };
+  }
+  if (verdict !== 'yes') {
+    if (q.only_if_clear === true || q.only_if_clear === 'true') return { ok: false, unclear: true, status: 200 };
+    return { ok: false, needs_confirmation: true, status: 200, say_en: ask.en, say_ml: ask.ml };
+  }
+  cancelAsks.delete(phone);
+  const res = await cancelBooking({ store }, b.id);
+  if (!res.ok) return err('Could not cancel. Say a person from the team will call back.');
+  return { ok: true, cancelled: true, token: b.token, status: 200,
+    say_en: `Cancelled: ${w.en}. If you want another day, I can book it now.`,
+    say_ml: `ക്യാൻസൽ ചെയ്തു: ${w.ml}. വേറെ ദിവസം വേണമെങ്കിൽ ഇപ്പോൾ ബുക്ക് ചെയ്യാം.` };
 }
 
 // Dosth could not understand the caller after two tries: it does not guess. A

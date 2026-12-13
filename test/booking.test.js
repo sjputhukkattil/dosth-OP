@@ -245,3 +245,28 @@ test('the read-back includes the patient\'s problem, and the booking keeps it; a
   assert.equal(done.ok, true);
   assert.equal(store.list('bookings')[0].problem, 'back pain');
 });
+
+test('only_if_clear leaves unclear answers to the AI; cancel needs a read-back and a clear yes', async () => {
+  const store = new Store(null);
+  const ctx = { hospitals, store, calls: new Calls({ hospitals, store }) };
+  const d = { department: 'eye', hospital: 'nilavu', date: '2026-12-02', time: '10:30', name: 'Ammu', age: 70, phone: '9847011111', problem: 'blurred eyes' };
+  phone.book(ctx, d);
+  const unclear = phone.book(ctx, { ...d, confirmed: true, caller_answer: 'change the age to 60', only_if_clear: true });
+  assert.equal(unclear.unclear, true);
+  assert.equal(phone.book(ctx, { ...d, confirmed: true, caller_answer: 'ആ അതെ', only_if_clear: true }).ok, true);
+  let cancelled = null;
+  const fakeCancel = async ({ store: s }, id) => { cancelled = id; s.update('bookings', id, { status: 'cancelled' }); return { ok: true }; };
+  const none = await phone.cancel({ hospitals, store }, { phone: '9847022222' }, fakeCancel);
+  assert.equal(none.none, true);
+  const skip = await phone.cancel({ hospitals, store }, { phone: '9847011111', confirmed: true, caller_answer: 'yes' }, fakeCancel);
+  assert.equal(skip.needs_confirmation, true); // no read-back yet
+  assert.match(skip.say_en, /Shall I cancel this booking: Ammu/);
+  assert.equal((await phone.cancel({ hospitals, store }, { phone: '9847011111', confirmed: true, caller_answer: 'mm', only_if_clear: true }, fakeCancel)).unclear, true);
+  const no = await phone.cancel({ hospitals, store }, { phone: '9847011111', confirmed: true, caller_answer: 'വേണ്ട' }, fakeCancel);
+  assert.equal(no.caller_said_no, true);
+  assert.equal(cancelled, null);
+  await phone.cancel({ hospitals, store }, { phone: '9847011111' }, fakeCancel);
+  const yes = await phone.cancel({ hospitals, store }, { phone: '9847011111', confirmed: true, caller_answer: 'yes cancel it' }, fakeCancel);
+  assert.equal(yes.cancelled, true);
+  assert.equal(store.list('bookings')[0].status, 'cancelled');
+});
