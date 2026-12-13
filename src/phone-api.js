@@ -351,6 +351,9 @@ export async function cancel({ hospitals, store }, q, cancelBooking) {
   cancelAsks.delete(phone);
   const res = await cancelBooking({ store }, b.id);
   if (!res.ok) return err('Could not cancel. Say a person from the team will call back.');
+  // Mark the live call, so its end is not reported as an unfinished booking (2026-12-13).
+  const live = q.live_id ? store.list('calls').find((c) => c.liveId === String(q.live_id)) : null;
+  if (live) store.update('calls', live.id, { cancelledBookingId: b.id });
   return { ok: true, cancelled: true, token: b.token, status: 200,
     say_en: `Cancelled: ${w.en}. If you want another day, I can book it now.`,
     say_ml: `ക്യാൻസൽ ചെയ്തു: ${w.ml}. വേറെ ദിവസം വേണമെങ്കിൽ ഇപ്പോൾ ബുക്ക് ചെയ്യാം.` };
@@ -448,6 +451,12 @@ export function endCall({ store }, q) {
     F.raise(store, { ...base, key: `silent:${liveId}`, type: 'ai_silent', reason: `The caller spoke but Dosth never answered (${secs}s call).` });
   } else if (rec?.outcome === 'handed to a person') {
     outcome = 'handed to a person'; // its "needs help" item is already raised
+  } else if (!booked && rec?.cancelledBookingId) {
+    outcome = 'cancelled a booking'; // the caller rang to cancel: nothing left to do
+  } else if (!booked && phone && bookedToday(store, phone)) {
+    // Already booked today from this number (one a day): a later call that ends without a
+    // new booking is not a failed booking (2026-12-13: two false alerts after token 9).
+    outcome = 'already booked today';
   } else if (!booked && direction === 'in' && (callerSpoke || secs >= 8)) {
     F.raise(store, { ...base, key: `unfinished:${liveId}`, type: 'booking_unfinished',
       reason: callerSpoke ? `Call ended without a booking after ${secs}s, ${turns} turn(s).` : `Hung up after ${secs}s without saying anything.` });

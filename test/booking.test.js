@@ -270,3 +270,23 @@ test('only_if_clear leaves unclear answers to the AI; cancel needs a read-back a
   assert.equal(yes.cancelled, true);
   assert.equal(store.list('bookings')[0].status, 'cancelled');
 });
+
+test('a call that ends without a booking raises no alert when the number already booked today or cancelled', async () => {
+  const store = new Store(null);
+  const ctx = { hospitals, store, calls: new Calls({ hospitals, store }) };
+  const open = () => store.list('followups').filter((f) => f.type === 'booking_unfinished' && f.status !== 'done').length;
+  const line = (id) => phone.liveLine({ store }, { live_id: id, phone: '9847033333', who: 'elder', text: 'hello', seq: 1 });
+  line('a1'); phone.endCall({ store }, { live_id: 'a1', phone: '9847033333', secs: 40, turns: 3 });
+  assert.equal(open(), 1); // nothing booked yet: a person should follow up
+  const d = { department: 'eye', hospital: 'nilavu', date: '2026-12-02', time: '10:30', name: 'Ammu', age: 70, phone: '9847033333' };
+  phone.book(ctx, d); phone.book(ctx, { ...d, confirmed: true, caller_answer: 'yes' });
+  assert.equal(open(), 0); // the booking closes it
+  line('a2'); assert.equal(phone.endCall({ store }, { live_id: 'a2', phone: '9847033333', secs: 61, turns: 3 }).outcome, 'already booked today');
+  assert.equal(open(), 0);
+  const fakeCancel = async ({ store: s }, id) => { s.update('bookings', id, { status: 'cancelled' }); return { ok: true }; };
+  line('a3');
+  await phone.cancel({ hospitals, store }, { phone: '9847033333', live_id: 'a3' }, fakeCancel);
+  await phone.cancel({ hospitals, store }, { phone: '9847033333', live_id: 'a3', confirmed: true, caller_answer: 'yes' }, fakeCancel);
+  assert.equal(phone.endCall({ store }, { live_id: 'a3', phone: '9847033333', secs: 50, turns: 4 }).outcome, 'cancelled a booking');
+  assert.equal(open(), 0);
+});
