@@ -403,6 +403,7 @@ class StallNudge(FrameProcessor):
     the brain is run once more to go on. At most once per reply, MAX_NUDGES per call."""
 
     NUDGE_SECS = 3.0  # 1.5 s made the bot repeat itself (2026-12-13 12:55)
+    CUT_SECS = 3.0    # after being cut off with no real reply
     MAX_NUDGES = 6
     _BYE = re.compile(r"\bbye\b|ബൈ|108|നൂറ്റെട്ട്|പറഞ്ഞോളൂ|go ahead", re.I)
 
@@ -415,6 +416,7 @@ class StallNudge(FrameProcessor):
         self._responses = 0
         self._count = 0
         self._task: asyncio.Task | None = None
+        self._speaking = False
 
     def _cancel(self):
         if self._task:
@@ -430,6 +432,15 @@ class StallNudge(FrameProcessor):
         self._count += 1
         logger.info("STALL NUDGE: reply had no question or tool call, going on")
         await self._nudge()
+
+    async def _after_cut(self, seen: int):
+        await asyncio.sleep(self.CUT_SECS)
+        if seen != self._responses or self._speaking:
+            return  # a real reply came (the caller said something), or the bot speaks again
+        self._count += 1
+        logger.info("STALL NUDGE: bot was cut off and nothing followed, asking again")
+        await self._nudge("[You were cut off by a noise on the line and the caller may not have heard you. "
+                          "Say your last question again, in a few words. Do not apologise.]")
 
     async def process_frame(self, frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -447,9 +458,17 @@ class StallNudge(FrameProcessor):
         elif isinstance(frame, (InterruptionFrame, UserStartedSpeakingFrame)):
             self._candidate = False
             self._cancel()
+            if self._speaking and self._count < self.MAX_NUDGES:
+                # Cut off mid-sentence (2026-12-13: room noise cut the bot 30 times in 2 minutes).
+                # If no real reply follows, say the last question again, shorter.
+                self._task = asyncio.create_task(self._after_cut(self._responses))
         elif isinstance(frame, BotStartedSpeakingFrame):
+            self._speaking = True
             self._cancel()
+        elif isinstance(frame, BotStoppedSpeakingFrame) and not self._candidate:
+            self._speaking = False
         elif isinstance(frame, BotStoppedSpeakingFrame) and self._candidate:
+            self._speaking = False
             self._candidate = False
             if not self._tool and self._count < self.MAX_NUDGES:
                 self._task = asyncio.create_task(self._later(self._responses))
