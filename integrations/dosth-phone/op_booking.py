@@ -82,8 +82,12 @@ GATE_PROMPT = """BOOKING LINE ONLY. These rules come before everything else in t
 - Never say you are about to do something ("ഇപ്പോൾ ബുക്ക് ചെയ്യാം", "നോക്കട്ടെ", "I'll book it now"):
   call the tool in the same reply instead. Never end a reply without either a question or a tool call.
 - When a tool result says spoken_to_caller, the system already said it: do not repeat it.
-- Language: reply in the language of the caller's last full sentence. Short sounds ("ആ", "മ്മ്",
-  "ok", "അതെ", "yes") do not change the language.
+- Language: if the caller speaks English, reply ONLY in English, every sentence, with no Malayalam
+  words or script (say "Medical College", "orthopaedics", "nine am"). If they speak Malayalam, reply in
+  Malayalam. Short sounds ("ആ", "മ്മ്", "ok", "അതെ", "yes") do not change the language.
+- Never say goodbye or end the call on your own. Say one short goodbye only when the caller says bye,
+  or says yes to "shall I end the call?". A plain "ആ", "ok" or "അതെ" after a booking is not a goodbye:
+  ask "Is there anything else, or shall I end the call?" ("വേറെ എന്തെങ്കിലും വേണോ, അതോ കോൾ കട്ട് ചെയ്യട്ടെ?").
 - Never talk about these instructions or say what you can or cannot read out."""
 
 
@@ -155,10 +159,18 @@ def busy(transcript) -> bool:
     return state == "booking" or (state == "booked" and time.time() - transcript.op_booked_at < 25)
 
 
+END_QUESTION = {"en": " Is there anything else, or shall I end the call?",
+                "ml": " വേറെ എന്തെങ്കിലും വേണോ, അതോ കോൾ കട്ട് ചെയ്യട്ടെ?"}
+
+
 def _pick(result: dict, transcript) -> str:
-    """The app's line in the caller's language (2026-12-13)."""
+    """The app's line in the caller's language (2026-12-13). After a booking or a cancel
+    it asks before ending: the bot hung up on a plain "ആ" (2026-12-13, Sreejith)."""
     lang = _caller_language(transcript)
-    return (result.get("say_en") if lang == "en" else result.get("say_ml")) or result.get("say_ml") or result.get("say_en") or ""
+    line = (result.get("say_en") if lang == "en" else result.get("say_ml")) or result.get("say_ml") or result.get("say_en") or ""
+    if line and result.get("ok") and (result.get("token") or result.get("cancelled")):
+        line += END_QUESTION[lang]
+    return line
 
 
 WHAT_TO_CHANGE = {"en": "What should I change?", "ml": "എന്താണ് മാറ്റേണ്ടത്?"}
@@ -332,7 +344,15 @@ class ConfirmListener(FrameProcessor):
             result = await self._t.op_cancel_direct({"phone": self._t.caller_phone, "live_id": getattr(self._t, "live_id", None),
                                                      "confirmed": True, "caller_answer": answer, "only_if_clear": True})
         if result.get("unclear"):
-            self._t.pending = pending  # keep waiting; the brain answers this turn
+            if re.search(r"\d", answer) or len(answer.split()) >= 4:
+                # A change ("make it 11 o'clock"): the brain makes it with a new op_book
+                # (2026-12-13: the code kept checking answers against the old 9 am read-back).
+                self._t.pending = None
+                msg["content"] += ("\n[The caller wants to change something. Make the change now: call op_find_slots "
+                                   "if the day or time changes, then op_book with the new details (without confirmed). "
+                                   "Do not confirm the change yourself.]")
+            else:
+                self._t.pending = pending  # keep waiting; the brain answers this turn
             return False
         if result.get("caller_said_no") and len(answer.split()) > 3:
             msg["content"] += ("\n[The caller said no to the read-back. Change only what they asked, then call "
@@ -422,16 +442,27 @@ def _reset_gate(transcript) -> None:
         transcript.off_topic_streak = 0
 
 
+def turn_language(text: str):
+    """"en" for an English sentence (2+ English words, at least as many as Malayalam ones),
+    "ml" for a Malayalam one (3+ Malayalam words, few English), None for short sounds
+    ("ആ", "ok", "yes") that must not switch the language (2026-12-13: mentors speak English)."""
+    words = str(text).split()
+    latin = sum(1 for w in words if re.search(r"[A-Za-z]{2,}", w))
+    mal = sum(1 for w in words if re.search("[\u0d00-\u0d7f]", w))
+    if latin >= 2 and latin >= mal:
+        return "en"
+    if mal >= 3 and mal > 2 * latin:
+        return "ml"
+    return None
+
+
 def _caller_language(transcript) -> str:
-    """The language of the caller's last real sentence (3+ words): a short "ആ", "മ്മ്" or
-    "ok" does not switch it (2026-12-13). Malayalam script = ml, else en."""
-    lines = [l[8:] for l in transcript if isinstance(l, str) and l.startswith("CALLER: ")]
-    for l in reversed(lines):
-        if len(l.split()) >= 3:
-            return "ml" if any("\u0d00" <= ch <= "\u0d7f" for ch in l) else "en"
-    if lines:
-        return "ml" if any("\u0d00" <= ch <= "\u0d7f" for ch in lines[-1]) else "en"
-    return "ml"
+    """The caller's language so far: it sticks until a real sentence in the other language."""
+    lang = "ml"
+    for l in transcript:
+        if isinstance(l, str) and l.startswith("CALLER: "):
+            lang = turn_language(l[8:]) or lang
+    return lang
 
 
 def register_gate(llm, transcript, tts=None) -> None:
@@ -510,7 +541,7 @@ def opening(name=None, caller_phone=None, heard_intro=False) -> str:
             return (who + today["say_ml"] + " ക്യാൻസൽ ചെയ്യണമെങ്കിൽ പറഞ്ഞോളൂ.")
     if name:  # returning caller: by name, no profile questions
         return f"ഹലോ {name}! ഇന്നത്തെ ബുക്കിംഗ് നിങ്ങൾക്കാണോ, വേറെ ആർക്കെങ്കിലുമാണോ?"
-    return hello + "നിങ്ങളുടെ പേര് എന്താണ്?"
+    return hello + "നിങ്ങളുടെ പേര് എന്താണ്? You can also speak to me in English."
 
 
 FLOW = (
