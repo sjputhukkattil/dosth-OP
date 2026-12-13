@@ -141,7 +141,7 @@ test('the voice can ask for a time: 10 am is offered when it is free, with every
   assert.equal(phone.parseTime('ten'), null);
 });
 
-test('one booking a day per number: a second try repeats the first booking', () => {
+test('no limit per day: more bookings from one number are fine, only the same patient twice is refused', () => {
   const store = new Store(null);
   const ctx = { hospitals, store, calls: new Calls({ hospitals, store }) };
   const details = { department: 'general', hospital: 'kmch', date: '2026-12-01', time: '10:00', name: 'Radha', age: 72, phone: '9847012345', live_id: 'x' };
@@ -151,17 +151,14 @@ test('one booking a day per number: a second try repeats the first booking', () 
   assert.match(first.say_ml, /^ബുക്ക് ചെയ്തു\. ടോക്കൺ നമ്പർ/); // token first
   assert.doesNotMatch(first.say_ml, /\d \d \d/); // the number is never read out
   const slots = phone.findSlots({ hospitals, store }, { department: 'eye', hospital: 'kmch', phone: '9847012345' });
-  assert.equal(slots.already_booked, true);
-  assert.match(slots.say_ml, /ഒരു ദിവസം ഒരു ബുക്കിംഗ് മാത്രമേ/);
-  const again = phone.book({ hospitals, store }, { department: 'eye', hospital: 'kmch', date: '2026-12-04', time: '09:00', name: 'Radha', age: 72, phone: '+91 98470 12345' });
-  assert.equal(again.ok, false);
-  assert.equal(again.already_booked, true);
-  assert.equal(store.list('bookings').length, 1);
-  assert.equal(phone.callerToday({ hospitals, store }, { phone: '9847012345' }).booked_today, true);
-  assert.equal(phone.callerToday({ hospitals, store }, { phone: '9895011111' }).booked_today, false);
-  // Staff booking by hand for the same number is still allowed.
-  const manual = phone.book({ hospitals, store }, { department: 'eye', hospital: 'kmch', date: '2026-12-04', time: '09:00', name: 'Radha', age: 72, phone: '9847012345', source: 'manual' });
-  assert.equal(manual.ok, true);
+  assert.ok(slots.slots.length > 0); // a second booking can be looked up
+  const twice = phone.book(ctx, { ...details, time: '11:00', live_id: 'y' });
+  assert.equal(twice.duplicate, true); // same patient, same OP, same day
+  assert.match(twice.say_en, /Radha already has this booking/);
+  const other = { department: 'eye', hospital: 'nilavu', date: '2026-12-02', time: '10:30', name: 'Gopi', age: 70, phone: '9847012345', live_id: 'z' };
+  phone.book(ctx, other);
+  assert.equal(phone.book(ctx, { ...other, confirmed: true, caller_answer: 'yes' }).ok, true);
+  assert.equal(store.list('bookings').filter((b) => b.status === 'booked').length, 2);
   // No caller number: no booking, and a clear line for the bot.
   const anon = phone.book({ hospitals, store }, { department: 'eye', hospital: 'kmch', date: '2026-12-04', time: '09:00', name: 'X', age: 70 });
   assert.match(anon.error, /No caller number/);

@@ -98,10 +98,6 @@ export function findSlots({ hospitals, store }, q) {
   const { dept, hospitalId } = resolve(hospitals, q);
   if (!dept) return err('Unknown department. Use one of: eye, diabetes, cardiology, ortho, general.');
   if (!hospitalId) return err('Unknown hospital. Use: kmch (Govt Medical College), nilavu (Nilavu Hospital, Mavoor Road) or sahya (Sahya Multispeciality, Kallai).');
-  if (q.source !== 'manual') {
-    const done = bookedToday(store, N.findPhone(String(q.phone || '')));
-    if (done) return alreadyBooked(hospitals, done);
-  }
   const call = new BookingCall({ hospitals, store });
   call.slots.dept = dept;
   call.slots.hospitalId = hospitalId;
@@ -191,9 +187,20 @@ export function book({ hospitals, store, calls }, q) {
   if (!(age >= 1 && age <= 120)) return err('age is required (a number).');
   if (!phone) return err(q.source === 'manual' ? 'phone must be a 10-digit Indian mobile number.'
     : 'No caller number on this call, so the booking cannot be made. Ask the caller to call again from their own mobile.');
-  if (q.source !== 'manual') {
-    const done = bookedToday(store, phone);
-    if (done) return alreadyBooked(hospitals, done);
+  // No limit per day any more (2026-12-13, Sreejith): only the same patient at the same
+  // hospital OP on the same day is refused, so a booking is never made twice.
+  const twice = store.list('bookings').find((b) => b.phone === phone && b.status === 'booked'
+    && b.hospitalId === hospitalId && b.dept === dept && b.date === q.date
+    && String(b.name).trim().toLowerCase() === name.toLowerCase());
+  if (twice) {
+    const w = bookingWords(hospitals, twice);
+    return {
+      ok: false, already_booked: true, duplicate: true, status: 200,
+      booking: { date: twice.date, time: twice.time, token: twice.token, hospital: twice.hospital, department: twice.dept },
+      error: 'This patient already has this booking. Do not book it again.',
+      say_en: `${twice.name} already has this booking: ${w.en}. I will not book it twice.`,
+      say_ml: `${twice.name}ക്ക് ഈ ബുക്കിംഗ് ഇപ്പോൾ തന്നെ ഉണ്ട്: ${w.ml}. രണ്ടു തവണ ബുക്ക് ചെയ്യില്ല.`,
+    };
   }
 
   const call = new BookingCall({ hospitals, store, callerPhone: phone });
