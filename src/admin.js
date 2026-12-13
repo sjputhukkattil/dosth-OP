@@ -156,6 +156,118 @@ function maskAll(v) {
   return v;
 }
 
+// The team's own numbers (TEAM_PHONES, comma separated, in the server env, never in
+// git): their test calls are counted apart, so the panel shows real callers (2026-12-13).
+const last10 = (p) => String(p || '').replace(/\D/g, '').slice(-10);
+const TEAM = new Set(String(process.env.TEAM_PHONES || '').split(',').map(last10).filter((p) => p.length === 10));
+const isTeam = (p) => TEAM.has(last10(p));
+
+// A Dosth call without its transcript (the list sends 25 of these; lines on open).
+function callSummary(c, names) {
+  return {
+    file: c.file, started: c.started, date: String(c.started || '').slice(0, 10), phone: c.phone,
+    name: names.get(c.phone) || null, team: isTeam(c.phone), direction: c.direction, secs: c.secs, turns: c.turns,
+    cost_rs: c.cost_rs, median_wait_s: c.median_wait_s, op_booking: c.op_booking,
+    booked: (c.lines || []).some((l) => l.who === 'tool' && /^OP BOOK:.*-> token/.test(l.text)),
+    tools: (c.tools || []).filter((t) => !t.startsWith('OP ')),
+  };
+}
+
+function lastDays(n, end) {
+  return Array.from({ length: n }, (_, i) => D.addDays(end, i - n + 1));
+}
+
+// Numbers and chart series for the Overview (2026-12-13).
+function insights(store, hospitals, sched, opCalls, dosth, t) {
+  const inCalls = dosth.ok ? dosth.calls.filter((c) => !c.error && c.direction === 'in') : [];
+  const phones = new Set([...inCalls.map((c) => last10(c.phone)), ...opCalls.map((c) => last10(c.callerPhone))].filter((p) => p.length === 10));
+  const others = [...phones].filter((p) => !TEAM.has(p));
+  const days = lastDays(14, t);
+  const callsByDay = days.map((d) => {
+    const list = dosth.ok ? inCalls.filter((c) => String(c.started).startsWith(d)) : opCalls.filter((c) => String(c.startedAt).startsWith(d));
+    const team = list.filter((c) => isTeam(c.phone || c.callerPhone)).length;
+    return { date: d, team, others: list.length - team };
+  });
+  const bookings = store.list('bookings');
+  const bookingsByDay = days.map((d) => {
+    const list = bookings.filter((b) => String(b.createdAt || '').startsWith(d));
+    const manual = list.filter((b) => String(b.source || '').startsWith('manual')).length;
+    return { date: d, ai: list.length - manual, manual };
+  });
+  const outcomes = {};
+  for (const c of opCalls) outcomes[c.outcome || 'ended'] = (outcomes[c.outcome || 'ended'] || 0) + 1;
+  const byHospital = hospitals.hospitals.map((h) => ({
+    id: h.id, name: h.name, n: bookings.filter((b) => b.hospitalId === h.id && b.status === 'booked' && b.date >= t).length,
+  }));
+  const fullness = lastDays(7, D.addDays(t, 7)).map((d) => {
+    let booked = 0, cap = 0, closed = false;
+    for (const h of sched) for (const dep of h.departments) for (const day of dep.opDays) {
+      if (day.date !== d) continue;
+      if (day.holiday) closed = true;
+      for (const sl of day.slots || []) { booked += sl.booked; cap += sl.cap; }
+    }
+    return { date: d, booked, cap, closed };
+  });
+  const live = opCalls.filter((c) => c.live).map((c) => ({
+    id: c.id, name: c.name, phone: c.callerPhone, startedAt: c.startedAt, lines: c.lines.length,
+    last: c.lines.at(-1)?.ml || c.lines.at(-1)?.en || '',
+  }));
+  return {
+    stats: {
+      uniqueCallers: phones.size, otherCallers: others.length, teamNumbers: TEAM.size,
+      callsFromOthers: inCalls.length ? inCalls.filter((c) => c.phone && !isTeam(c.phone)).length : opCalls.filter((c) => c.callerPhone && !isTeam(c.callerPhone)).length,
+      callsToday: (dosth.ok ? inCalls : opCalls).filter((c) => String(c.started || c.startedAt).startsWith(t)).length,
+      bookingsToday: bookings.filter((b) => String(b.createdAt || '').startsWith(t)).length,
+    },
+    charts: { callsByDay, bookingsByDay, outcomes, byHospital, fullness },
+    live,
+  };
+}
+
+// The Dosth calls list, a page at a time, searchable in the transcript too (2026-12-13).
+export async function callsPage(role, query) {
+  const dosth = await dosthData();
+  if (!dosth.ok) return { error: dosth.error || 'Dosth call data is not available.', status: 503 };
+  const names = new Map(dosth.callers.map((c) => [c.phone, c.name]));
+  const q = String(query.get('q') || '').trim().toLowerCase();
+  const dir = query.get('dir') || '';
+  const kind = query.get('kind') || '';
+  const who = query.get('who') || '';
+  const range = query.get('range') || '';
+  const per = 25;
+  const t = D.today();
+  const from = range === 'today' ? t : range === '7' ? D.addDays(t, -6) : range === '30' ? D.addDays(t, -29) : '';
+  let list = dosth.calls.filter((c) => !c.error);
+  if (from) list = list.filter((c) => String(c.started) >= from);
+  if (dir) list = list.filter((c) => (dir === 'in' ? c.direction === 'in' : c.direction !== 'in'));
+  if (who) list = list.filter((c) => (who === 'team' ? isTeam(c.phone) : !isTeam(c.phone)));
+  let rows = list.map((c) => ({ c, s: callSummary(c, names) }));
+  if (kind === 'op') rows = rows.filter((r) => r.s.op_booking);
+  if (kind === 'booked') rows = rows.filter((r) => r.s.booked);
+  if (kind === 'silent') rows = rows.filter((r) => !r.s.turns);
+  if (q) {
+    rows = rows.filter(({ c, s }) => `${s.phone || ''} ${s.name || ''} ${s.started} ${(c.lines || []).map((l) => l.text).join(' ')}`
+      .toLowerCase().includes(q));
+  }
+  const pages = Math.max(1, Math.ceil(rows.length / per));
+  const page = Math.min(pages, Math.max(1, Number(query.get('page')) || 1));
+  const out = {
+    ok: true, total: rows.length, all: dosth.calls.length, page, pages, per, teamNumbers: TEAM.size,
+    rows: rows.slice((page - 1) * per, page * per).map((r) => r.s),
+  };
+  return role === 'admin' ? out : maskAll(out);
+}
+
+export async function callDetail(role, file) {
+  const dosth = await dosthData();
+  if (!dosth.ok) return { error: dosth.error || 'Dosth call data is not available.', status: 503 };
+  const c = dosth.calls.find((x) => x.file === file && !x.error);
+  if (!c) return { error: 'Call not found.', status: 404 };
+  const names = new Map(dosth.callers.map((x) => [x.phone, x.name]));
+  const out = { ok: true, call: { ...callSummary(c, names), lines: c.lines } };
+  return role === 'admin' ? out : maskAll(out);
+}
+
 export async function data(role, { hospitals, store }) {
   const dosth = await dosthData();
   if (dosth.ok) syncReminderFailures(store, dosth);
@@ -174,6 +286,8 @@ export async function data(role, { hospitals, store }) {
       return { ...c, live, outcome: !live && c.outcome === 'on the phone' ? 'ended' : c.outcome };
     })
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  const sched = schedule(hospitals, store);
+  const more = insights(store, hospitals, sched, opCalls, dosth, t);
   const out = {
     role, today: t, now: D.nowIST(),
     note: hospitals._note,
@@ -185,19 +299,25 @@ export async function data(role, { hospitals, store }) {
       sms: store.list('sms').length,
       dosthCalls: dosth.ok ? dosth.calls.length : null,
       callers: dosth.ok ? dosth.callers.length : null,
+      ...more.stats,
     },
-    hospitals: schedule(hospitals, store),
+    charts: more.charts,
+    live: more.live,
+    hospitals: sched,
     holidays: allHolidays(hospitals, store),
     departmentNames: hospitals.departmentNames,
     bookings, reminders, followups, opCalls,
     sms: store.list('sms').sort((a, b) => b.at.localeCompare(a.at)),
   };
+  // Calls are no longer sent here (up to 400 transcripts every 20 s): the Dosth calls
+  // tab asks /api/admin/calls a page at a time (2026-12-13).
+  const callers = dosth.ok ? dosth.callers.map((c) => ({ ...c, team: isTeam(c.phone) })) : [];
   if (role === 'admin') {
-    out.dosth = dosth.ok ? { callers: dosth.callers, calls: dosth.calls, reminders: dosth.reminders, generated: dosth.generated } : { error: dosth.error };
+    out.dosth = dosth.ok ? { callers, reminders: dosth.reminders, generated: dosth.generated } : { error: dosth.error };
     return out;
   }
-  out.stats.dosthCalls = null;
-  out.stats.callers = null;
+  // Demo login (mentors): sees the calls and callers too, with numbers masked and no memory notes.
+  out.dosth = dosth.ok ? { callers: callers.map(({ notes, ...c }) => c), generated: dosth.generated } : { error: dosth.error };
   return maskAll(out);
 }
 

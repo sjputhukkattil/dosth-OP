@@ -46,6 +46,17 @@ const fmtTime = (t) => {
   const [h, m] = t.split(':').map(Number);
   return `${((h + 11) % 12) + 1}${m ? ':' + String(m).padStart(2, '0') : ''} ${h < 12 ? 'am' : 'pm'}`;
 };
+// "2026-12-13 11:54" -> "Today, 11:54 am" / "Yesterday, 6:12 pm" / "Sat, 12 Dec, 6:12 pm"
+const fmtWhen = (s) => {
+  if (!s || !/^\d{4}-\d{2}-\d{2}/.test(s)) return esc(s || '–');
+  const d = s.slice(0, 10);
+  const t = s.length >= 16 ? fmtTime(s.slice(11, 16)) : '';
+  const today = state.data?.today;
+  const yest = today ? new Date(Date.parse(`${today}T00:00:00Z`) - 864e5).toISOString().slice(0, 10) : '';
+  const day = d === today ? 'Today' : d === yest ? 'Yesterday' : fmtDate(d);
+  return t ? `${day}, ${t}` : day;
+};
+const fmtSecs = (n) => (n >= 60 ? `${Math.floor(n / 60)} min ${n % 60 ? (n % 60) + ' s' : ''}`.trim() : `${n} s`);
 const hospName = (id) => state.data.hospitals.find((h) => h.id === id)?.name || id;
 const deptName = (id) => state.data.departmentNames[id]?.en || id;
 const tel = (p) => (p && /^\d{10}$/.test(p) ? `<a href="tel:+91${esc(p)}">${esc(p)}</a>` : esc(p || '-'));
@@ -53,7 +64,7 @@ const statusPill = (s) => {
   const cls = { booked: 'ok', cancelled: 'grey', open: 'bad', done: 'ok', answered: 'ok', pending: 'warn', planned: 'warn', dialing: 'warn', missed: 'bad', failed: 'bad', 'AI error': 'bad', 'AI silent': 'bad', 'not booked': 'warn', ended: 'grey' }[s] || 'grey';
   return `<span class="pill ${cls}">${esc(s)}</span>`;
 };
-const table = (head, rows, empty = 'Nothing yet.') => rows.length
+const table = (head, rows, empty = 'Nothing here yet.') => rows.length
   ? `<div class="tablewrap"><table><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`
   : `<div class="card empty">${empty}</div>`;
 
@@ -81,8 +92,8 @@ const TABS = [
   ['holidays', 'Holidays'],
   ['opcalls', 'OP calls'],
   ['reminders', 'Reminders & SMS'],
-  ['calls', 'All Dosth calls', true],
-  ['callers', 'Callers', true],
+  ['calls', 'All Dosth calls'],
+  ['callers', 'Callers'],
 ];
 
 function renderTabs() {
@@ -105,27 +116,116 @@ function render() {
 }
 
 // ---------- views ----------
+// ---------- charts (plain SVG, no library) ----------
+const C = { brand: '#0f7b6c', team: '#cfc9b8', manual: '#e0a458', ok: '#1b7a3d', warn: '#d9822b', bad: '#b3261e', grey: '#a8a49a', violet: '#6b5ca5', blue: '#2f6fb3' };
+const dayLabel = (d) => String(Number(d.slice(8, 10)));
+
+function stackedBars(series, keys, colors, names) {
+  const W = 440, H = 170, top = 18, bottom = 24, n = series.length;
+  const max = Math.max(1, ...series.map((s) => keys.reduce((a, k) => a + s[k], 0)));
+  const bw = (W - 8) / n;
+  const y = (v) => ((H - top - bottom) * v) / max;
+  const bars = series.map((s, i) => {
+    let base = H - bottom;
+    const x = 4 + i * bw + bw * 0.15;
+    const parts = keys.map((k, j) => {
+      const h = y(s[k]);
+      base -= h;
+      return h > 0 ? `<rect x="${x.toFixed(1)}" y="${base.toFixed(1)}" width="${(bw * 0.7).toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${colors[j]}"><title>${fmtDate(s.date)}: ${keys.map((kk, jj) => `${s[kk]} ${names[jj]}`).join(', ')}</title></rect>` : '';
+    }).join('');
+    const total = keys.reduce((a, k) => a + s[k], 0);
+    const label = total ? `<text x="${(x + bw * 0.35).toFixed(1)}" y="${(base - 4).toFixed(1)}" text-anchor="middle" class="v">${total}</text>` : '';
+    const tick = i % 2 === n % 2 || i === n - 1 ? `<text x="${(x + bw * 0.35).toFixed(1)}" y="${H - 6}" text-anchor="middle" class="t">${dayLabel(s.date)}</text>` : '';
+    return parts + label + tick;
+  }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="${names.join(' and ')} per day"><line x1="0" x2="${W}" y1="${H - bottom}" y2="${H - bottom}" class="axis"/>${bars}</svg>
+    <div class="legend">${names.map((nm, j) => `<span><i style="background:${colors[j]}"></i>${nm}</span>`).join('')}</div>`;
+}
+
+const OUTCOME_COLORS = { booked: C.ok, 'not booked': C.warn, 'handed to a person': C.violet, 'AI error': C.bad, 'AI silent': C.bad, emergency: '#7a0b0b', ended: C.grey, 'on the phone': C.blue, 'already booked today': C.brand, 'cancelled a booking': C.manual };
+function donut(counts) {
+  const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  const total = entries.reduce((a, [, n]) => a + n, 0);
+  if (!total) return '<div class="empty small">No phone booking calls yet. They show up here as soon as someone calls.</div>';
+  const r = 54, L = 2 * Math.PI * r;
+  let off = 0;
+  const segs = entries.map(([k, n]) => {
+    const len = (L * n) / total;
+    const s = `<circle r="${r}" cx="80" cy="80" fill="none" stroke="${OUTCOME_COLORS[k] || C.grey}" stroke-width="22" stroke-dasharray="${len.toFixed(2)} ${(L - len).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 80 80)"><title>${esc(k)}: ${n}</title></circle>`;
+    off += len;
+    return s;
+  }).join('');
+  const booked = counts.booked || 0;
+  return `<div class="donut"><svg viewBox="0 0 160 160" class="chart" role="img" aria-label="How phone booking calls ended">${segs}
+      <text x="80" y="78" text-anchor="middle" class="big">${Math.round((100 * booked) / total)}%</text><text x="80" y="98" text-anchor="middle" class="t">booked</text></svg>
+    <div class="legend col">${entries.map(([k, n]) => `<span><i style="background:${OUTCOME_COLORS[k] || C.grey}"></i>${esc(k)} <b>${n}</b></span>`).join('')}</div></div>`;
+}
+
+function hbars(rows) {
+  const max = Math.max(1, ...rows.map((r) => r.n));
+  return `<div class="hbars">${rows.map((r) => `<div class="hbar"><span>${esc(r.name)}</span><div class="track"><i style="width:${Math.max(2, (100 * r.n) / max)}%"></i></div><b>${r.n}</b></div>`).join('')}</div>`;
+}
+
+function fullness(days) {
+  return `<div class="full">${days.map((d) => {
+    const pct = d.cap ? Math.round((100 * d.booked) / d.cap) : 0;
+    return `<div class="fday${d.closed && !d.cap ? ' closed' : ''}" title="${fmtDate(d.date)}: ${d.cap ? `${d.booked} of ${d.cap} tokens booked` : d.closed ? 'closed' : 'no OP'}">
+      <div class="col"><i style="height:${d.cap ? Math.max(3, pct) : 0}%"></i></div><b>${d.cap ? pct + '%' : d.closed ? 'shut' : '–'}</b><span>${fmtDate(d.date).split(',')[0]}<br>${dayLabel(d.date)}</span></div>`;
+  }).join('')}</div>`;
+}
+
+// ---------- overview ----------
+function greeting() {
+  const h = Number((state.data.now || '').slice(11, 13));
+  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+}
+
 function overview() {
   const s = state.data.stats;
-  const stat = (n, l, alert) => `<div class="card stat${alert ? ' alert' : ''}"><div class="n">${n ?? '-'}</div><div class="l">${l}</div></div>`;
+  const ch = state.data.charts;
   const t = state.data.today;
-  const upcoming = state.data.bookings.filter((b) => b.status === 'booked' && b.date >= t).sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`)).slice(0, 8);
-  const open = state.data.followups.filter((f) => f.status === 'open').slice(0, 5);
+  const stat = (n, l, hint = '', alert = false) => `<div class="card stat${alert ? ' alert' : ''}" ${hint ? `title="${esc(hint)}"` : ''}><div class="n">${n ?? '–'}</div><div class="l">${l}</div></div>`;
+  const upcoming = state.data.bookings.filter((b) => b.status === 'booked' && b.date >= t).sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`)).slice(0, 6);
+  const open = state.data.followups.filter((f) => f.status === 'open').slice(0, 4);
+  const live = state.data.live || [];
+  const teamHint = s.teamNumbers ? `Leaves out the team's ${s.teamNumbers} test number(s).` : 'Set TEAM_PHONES on the server to leave out the team\'s own test numbers.';
   return `
+    <section class="hero card">
+      <div class="hero-text">
+        <div class="muted">${greeting()} 👋</div>
+        <h1>Today on the Dosth line</h1>
+        <p class="lead"><b>${s.callsToday}</b> call${s.callsToday === 1 ? '' : 's'} today · <b>${s.bookingsToday}</b> booking${s.bookingsToday === 1 ? '' : 's'} made today · ${s.openFollowups ? `<b class="bad-t">${s.openFollowups}</b> need${s.openFollowups === 1 ? 's' : ''} a human` : 'nobody waiting for a human'}</p>
+        <ol class="steps">
+          <li><span>📞</span><div><b>An elder calls</b><small>Any phone, in Malayalam or English. No app.</small></div></li>
+          <li><span>🏥</span><div><b>Dosth books the OP</b><small>Real slots, read back, a token number.</small></div></li>
+          <li><span>🔔</span><div><b>Reminder call</b><small>The evening before, at 6 pm.</small></div></li>
+        </ol>
+      </div>
+      <img src="/admin/elders.png" alt="Three elders outside a hospital; one books his OP visit on the phone">
+    </section>
+    ${live.length ? `<section class="live card">${live.map((c) => `<div class="click" data-call="${esc(c.id)}"><span class="pulse"></span><b>On the phone now:</b> ${esc(c.name || 'a caller')} <span class="muted">${esc(c.phone || '')} · since ${fmtWhen(c.startedAt)} · ${c.lines} lines</span><div class="small muted">“${esc(String(c.last).slice(0, 120))}”</div></div>`).join('')}</section>`
+      : '<div class="quiet muted small">No call on the line right now. A live call shows up here, with what is being said.</div>'}
     <div class="grid stats">
-      ${stat(s.openFollowups, 'Need a human', s.openFollowups > 0)}
+      ${stat(s.openFollowups, 'Need a human', 'Calls the AI could not finish', s.openFollowups > 0)}
+      ${stat(s.callsToday, 'Calls today')}
+      ${stat(s.uniqueCallers, 'Unique callers', 'Different phone numbers that called')}
+      ${stat(s.otherCallers, 'Callers outside the team', teamHint)}
+      ${stat(s.callsFromOthers, 'Calls from others', teamHint)}
       ${stat(s.upcoming, 'Upcoming OP visits')}
       ${stat(s.bookings, 'Bookings in total')}
-      ${stat(s.opCalls, 'OP booking calls')}
-      ${stat(state.data.hospitals.length, 'Hospitals')}
-      ${isAdmin() ? stat(s.dosthCalls, 'Dosth calls (all)') : ''}
-      ${isAdmin() ? stat(s.callers, 'Callers') : ''}
+    </div>
+    <div class="grid charts">
+      <div class="card"><h3>Calls per day <span class="muted small">last 14 days</span></h3>${stackedBars(ch.callsByDay, ['others', 'team'], [C.brand, C.team], ['from others', 'team tests'])}</div>
+      <div class="card"><h3>Bookings made per day <span class="muted small">last 14 days</span></h3>${stackedBars(ch.bookingsByDay, ['ai', 'manual'], [C.brand, C.manual], ['by Dosth on the phone', 'by hand'])}</div>
+      <div class="card"><h3>How booking calls ended</h3>${donut(ch.outcomes)}</div>
+      <div class="card"><h3>OP fullness <span class="muted small">next 7 days, all hospitals</span></h3>${fullness(ch.fullness)}
+        <h3 style="margin-top:1rem">Upcoming visits by hospital</h3>${hbars(ch.byHospital)}</div>
     </div>
     <div class="grid two" style="margin-top:1rem">
-      <div><h2>Needs a human</h2>${open.length ? open.map(fuCard).join('<div style="height:.5rem"></div>') : '<div class="card empty">Nothing waiting. 🎉</div>'}</div>
+      <div><h2>Needs a human</h2>${open.length ? open.map(fuCard).join('<div style="height:.5rem"></div>') : '<div class="card empty">🎉 Nothing waiting. Every call so far was handled by Dosth.</div>'}</div>
       <div><h2>Next OP visits</h2>${table(['When', 'Patient', 'Hospital · OP', 'Token'], upcoming.map((b) => `
-        <tr class="click" data-booking="${esc(b.id)}"><td class="nowrap">${fmtDate(b.date)}<span class="ml">${fmtTime(b.time)}</span></td>
-        <td>${esc(b.name)} <span class="ml">${esc(b.age)} yrs</span></td><td>${esc(b.hospital)}<span class="ml">${esc(deptName(b.dept))}${b.doctor ? ' · ' + esc(b.doctor) : ''}</span></td><td><b>${esc(b.token)}</b></td></tr>`), 'No upcoming visits.')}</div>
+        <tr class="click" data-booking="${esc(b.id)}" tabindex="0"><td class="nowrap">${fmtDate(b.date)}<span class="ml">${fmtTime(b.time)}</span></td>
+        <td>${esc(b.name)} <span class="ml">${esc(b.age)} yrs${b.problem ? ' · ' + esc(b.problem) : ''}</span></td><td>${esc(b.hospital)}<span class="ml">${esc(deptName(b.dept))}${b.doctor ? ' · ' + esc(b.doctor) : ''}</span></td><td><b>${esc(b.token)}</b></td></tr>`), 'No upcoming visits yet. Bookings made on the phone appear here.')}</div>
     </div>`;
 }
 
@@ -136,7 +236,7 @@ function fuCard(f) {
       <div><span class="pill ${f.type === 'emergency' || f.type === 'ai_error' ? 'bad' : 'warn'}">${esc(f.label)}</span>
         <b style="margin-left:.4rem">${esc(f.name || 'Unknown caller')}</b> · ${tel(f.phone)}</div>
       <div style="margin-top:.35rem">${esc(f.reason)}</div>
-      <div class="muted small" style="margin-top:.3rem">${esc(f.at)}${f.status === 'done' ? ` · done ${esc(f.doneAt)} by ${esc(f.doneBy)}${f.note ? ` · “${esc(f.note)}”` : ''}` : ''}</div>
+      <div class="muted small" style="margin-top:.3rem">${fmtWhen(f.at)}${f.status === 'done' ? ` · done ${esc(f.doneAt)} by ${esc(f.doneBy)}${f.note ? ` · “${esc(f.note)}”` : ''}` : ''}</div>
     </div>
     <div class="actions">
       ${call ? `<button class="ghost small" data-call="${esc(call.id)}">Transcript</button>` : ''}
@@ -153,7 +253,7 @@ function followups() {
       <select id="fuFilter"><option value="open">Open</option><option value="done">Done</option><option value="all">All</option></select>
       ${isAdmin() ? '<button id="newBook">New manual booking</button>' : ''}</div>
     <p class="muted small">Calls where the AI could not finish: booking not finished, AI error or silence, a reminder call that failed, or emergency words. Call the person back, then book by hand or mark it done.</p>
-    <div class="grid">${list.length ? list.map(fuCard).join('') : '<div class="card empty">Nothing here.</div>'}</div>`;
+    <div class="grid">${list.length ? list.map(fuCard).join('') : `<div class="card empty">${show === 'open' ? '🎉 Nobody is waiting for a call back. Calls the AI could not finish will appear here.' : 'Nothing here yet.'}</div>`}</div>`;
 }
 
 function bookings() {
@@ -167,10 +267,10 @@ function bookings() {
       <select id="bs"><option value="">Any status</option><option value="booked" ${f.bst === 'booked' ? 'selected' : ''}>Booked</option><option value="cancelled" ${f.bst === 'cancelled' ? 'selected' : ''}>Cancelled</option></select>
       ${isAdmin() ? '<button id="newBook">New manual booking</button>' : ''}</div>
     ${table(['OP date', 'Token', 'Patient', 'Hospital · OP · Doctor', 'Phone', 'Family told', 'Booked by', 'Status'], list.map((b) => `
-      <tr class="click" data-booking="${esc(b.id)}"><td class="nowrap">${fmtDate(b.date)}<span class="ml">${fmtTime(b.time)}</span></td><td><b>${esc(b.token)}</b></td>
-      <td>${esc(b.name)}<span class="ml">${esc(b.age)} yrs</span></td><td>${esc(b.hospital)}<span class="ml">${esc(deptName(b.dept))}${b.doctor ? ' · ' + esc(b.doctor) : ''}</span></td>
+      <tr class="click" data-booking="${esc(b.id)}" tabindex="0"><td class="nowrap">${fmtDate(b.date)}<span class="ml">${fmtTime(b.time)}</span></td><td><b>${esc(b.token)}</b></td>
+      <td>${esc(b.name)}<span class="ml">${esc(b.age)} yrs${b.problem ? ' · ' + esc(b.problem) : ''}</span></td><td>${esc(b.hospital)}<span class="ml">${esc(deptName(b.dept))}${b.doctor ? ' · ' + esc(b.doctor) : ''}</span></td>
       <td class="nowrap">${tel(b.phone)}</td><td>${b.family ? `${esc(b.family.relation)}<span class="ml">${esc(b.family.phone)}</span>` : '-'}</td>
-      <td>${esc(b.bookedBy || (b.source || 'Dosth AI'))}<span class="ml">${esc(b.createdAt)}</span></td><td>${statusPill(b.status)}</td></tr>`), 'No bookings yet.')}`;
+      <td>${esc(b.bookedBy || (b.source || 'Dosth AI'))}<span class="ml">${fmtWhen(b.createdAt)}</span></td><td>${statusPill(b.status)}</td></tr>`), 'No bookings yet. Every booking made on the phone or by hand shows up here.')}`;
 }
 
 function bookingDialog(id) {
@@ -233,48 +333,93 @@ function holidays() {
 function opcalls() {
   const list = state.data.opCalls;
   return `<h2>OP booking calls <span class="muted small">(${list.length}, phone line)</span></h2>
-    ${table(['Started', 'Caller', 'Lines', 'Outcome'], list.map((c) => `<tr class="click" data-call="${esc(c.id)}">
-      <td class="nowrap">${esc(c.startedAt)}${c.live ? ' <span class="pill bad">LIVE</span>' : ''}</td><td>${esc(c.name || '-')}<span class="ml">${esc(c.callerPhone || '')}</span></td>
-      <td>${c.lines.length}</td><td>${statusPill(c.outcome)}${c.error ? `<span class="ml">${esc(c.error)}</span>` : ''}</td></tr>`), 'No phone booking calls yet.')}`;
+    ${table(['Started', 'Caller', 'Lines', 'Outcome'], list.map((c) => `<tr class="click" data-call="${esc(c.id)}" tabindex="0">
+      <td class="nowrap">${fmtWhen(c.startedAt)}${c.live ? ' <span class="pill bad">LIVE</span>' : ''}</td><td>${esc(c.name || '-')}<span class="ml">${esc(c.callerPhone || '')}</span></td>
+      <td>${c.lines.length}</td><td>${statusPill(c.outcome)}${c.error ? `<span class="ml">${esc(c.error)}</span>` : ''}</td></tr>`), 'No phone booking calls yet. Call the Dosth number and the call appears here live.')}`;
 }
 
 function reminders() {
   return `<h2>OP reminder calls <span class="muted small">(the evening before, 6 pm)</span></h2>
     ${table(['Due', 'Patient', 'Booking', 'Call status'], state.data.reminders.map((r) => {
       const b = state.data.bookings.find((x) => x.id === r.bookingId);
-      return `<tr class="click" data-booking="${esc(r.bookingId)}"><td class="nowrap">${esc(r.due)}</td><td>${esc(r.name)}<span class="ml">${esc(r.phone)}</span></td>
+      return `<tr class="click" data-booking="${esc(r.bookingId)}" tabindex="0"><td class="nowrap">${fmtWhen(r.due)}</td><td>${esc(r.name)}<span class="ml">${esc(r.phone)}</span></td>
         <td>${b ? `${esc(b.hospital)}<span class="ml">token ${esc(b.token)}, ${fmtDate(b.date)} ${fmtTime(b.time)}</span>` : '-'}</td>
         <td>${statusPill(r.status === 'cancelled' ? 'cancelled' : r.dialStatus)}${r.dialNote ? `<span class="ml">${esc(r.dialNote)}</span>` : ''}</td></tr>`;
     }), 'No reminder calls yet.')}
     <h2>SMS <span class="muted small">(recorded; no SMS gateway is connected yet, so these are not delivered)</span></h2>
-    ${table(['When', 'To', 'Message'], state.data.sms.map((s) => `<tr><td class="nowrap">${esc(s.at)}</td><td>${esc(s.toWho)}<span class="ml">${esc(s.to)}</span></td><td>${esc(s.ml)}<span class="ml">${esc(s.en)}</span></td></tr>`), 'No SMS yet.')}`;
+    ${table(['When', 'To', 'Message'], state.data.sms.map((s) => `<tr><td class="nowrap">${fmtWhen(s.at)}</td><td>${esc(s.toWho)}<span class="ml">${esc(s.to)}</span></td><td>${esc(s.ml)}<span class="ml">${esc(s.en)}</span></td></tr>`), 'No SMS yet.')}`;
 }
 
+// ---------- all Dosth calls: a page at a time from the server ----------
+const callsState = { page: 1, data: null, loading: false, error: null };
+
 function calls() {
-  const d = state.data.dosth;
-  if (!d || d.error) return `<div class="card empty">Dosth call data is not available: ${esc(d?.error || 'not connected')}</div>`;
   const f = state.filters;
-  const q = (f.cq || '').toLowerCase();
-  const names = new Map(d.callers.map((c) => [c.phone, c.name]));
-  const list = d.calls.filter((c) => !c.error && (!f.cdir || c.direction === f.cdir || (f.cdir === 'out' && c.direction !== 'in')) && (!f.cop || c.op_booking)
-    && (!q || `${c.phone} ${names.get(c.phone) || ''}`.toLowerCase().includes(q)));
-  return `<div class="toolbar"><h2 style="margin:0;flex:1">All Dosth calls <span class="muted small">(${list.length} of the last ${d.calls.length})</span></h2>
-      <input id="cq" placeholder="Search phone or name" value="${esc(f.cq || '')}">
-      <select id="cdir"><option value="">In and out</option><option value="in" ${f.cdir === 'in' ? 'selected' : ''}>Incoming</option><option value="out" ${f.cdir === 'out' ? 'selected' : ''}>Outgoing (callbacks, reminders)</option></select>
-      <label style="display:flex;align-items:center;gap:.3rem;color:var(--ink)"><input type="checkbox" id="cop" style="width:auto" ${f.cop ? 'checked' : ''}> OP booking only</label></div>
-    ${table(['Started', 'Caller', 'Direction', 'Length', 'Turns', 'Wait', 'Cost', 'Tools'], list.map((c, i) => `<tr class="click" data-dcall="${esc(c.file)}">
-      <td class="nowrap">${esc(c.started)}</td><td>${esc(names.get(c.phone) || '-')}<span class="ml">${tel(c.phone)}</span></td><td>${esc(c.direction)}</td>
-      <td>${c.secs != null ? `${c.secs}s` : '-'}</td><td>${esc(c.turns)}</td><td>${c.median_wait_s != null ? c.median_wait_s + 's' : '-'}</td>
-      <td class="nowrap">${c.cost_rs != null ? 'Rs ' + c.cost_rs.toFixed(2) : '-'}</td><td>${c.op_booking ? '<span class="pill">OP</span> ' : ''}<span class="small muted">${esc(c.tools.filter((t) => !t.startsWith('OP ')).join(', '))}</span></td></tr>`))}`;
+  return `<div class="toolbar"><h2 style="margin:0;flex:1">All Dosth calls <span class="muted small" id="ccount"></span></h2>
+      <input id="cq" type="search" placeholder="Search name, phone or words said" value="${esc(f.cq || '')}">
+      <select id="crange"><option value="">Any date</option><option value="today">Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select>
+      <select id="cwho"><option value="">Everyone</option><option value="others">Others only (not the team)</option><option value="team">Team test calls</option></select>
+      <select id="ckind"><option value="">All calls</option><option value="op">OP booking calls</option><option value="booked">Booked a token</option><option value="silent">No reply / silent</option></select>
+      <select id="cdir"><option value="">In and out</option><option value="in">Incoming</option><option value="out">Outgoing (callbacks, reminders)</option></select></div>
+    <div id="clist"><div class="card empty">Loading calls…</div></div>`;
+}
+
+function callsList() {
+  const d = callsState.data;
+  if (callsState.error) return `<div class="card empty">Could not load the calls: ${esc(callsState.error)}</div>`;
+  if (!d) return '<div class="card empty">Loading calls…</div>';
+  const rows = d.rows.map((c) => `<tr class="click" data-dcall="${esc(c.file)}" tabindex="0">
+      <td class="nowrap">${fmtWhen(c.started)}</td>
+      <td>${esc(c.name || 'Unknown')}${c.team ? ' <span class="pill grey">team</span>' : ''}<span class="ml">${esc(c.phone || 'no number')}</span></td>
+      <td>${c.direction === 'in' ? 'Incoming' : esc(c.direction)}</td>
+      <td>${c.secs != null ? fmtSecs(c.secs) : '–'}<span class="ml">${esc(c.turns)} turns</span></td>
+      <td>${c.median_wait_s != null ? c.median_wait_s + ' s' : '–'}</td>
+      <td class="nowrap">${c.cost_rs != null ? '₹' + c.cost_rs.toFixed(2) : '–'}</td>
+      <td>${c.booked ? '<span class="pill ok">booked</span> ' : c.op_booking ? '<span class="pill">OP</span> ' : ''}${!c.turns ? '<span class="pill warn">silent</span> ' : ''}<span class="small muted">${esc(c.tools.join(', '))}</span></td></tr>`);
+  const pager = d.pages > 1 ? `<div class="pager">
+      <button class="ghost small" data-page="${d.page - 1}" ${d.page <= 1 ? 'disabled' : ''}>← Newer</button>
+      <span class="muted small">Page ${d.page} of ${d.pages}</span>
+      <button class="ghost small" data-page="${d.page + 1}" ${d.page >= d.pages ? 'disabled' : ''}>Older →</button></div>` : '';
+  return table(['When', 'Caller', 'Direction', 'Length', 'AI wait', 'Cost', 'What happened'], rows,
+    'No call matches. Try another word, or clear the filters.') + pager;
+}
+
+let callsTimer = null;
+async function loadCalls(resetPage = false) {
+  const f = state.filters;
+  if (resetPage) callsState.page = 1;
+  const p = new URLSearchParams({ page: callsState.page, q: f.cq || '', range: f.crange || '', who: f.cwho || '', kind: f.ckind || '', dir: f.cdir || '' });
+  try {
+    callsState.data = await api(`/api/admin/calls?${p}`);
+    callsState.error = null;
+  } catch (e) { callsState.error = e.message; }
+  if (state.tab !== 'calls' || !$('#clist')) return;
+  $('#clist').innerHTML = callsList();
+  const d = callsState.data;
+  $('#ccount').textContent = d ? `(${d.total} of the last ${d.all})` : '';
+  $('#clist').querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => { callsState.page = Number(b.dataset.page); loadCalls(); window.scrollTo(0, 0); }));
+  $('#clist').querySelectorAll('[data-dcall]').forEach((el) => {
+    const open = async () => {
+      try {
+        const { call: c } = await api(`/api/admin/call?file=${encodeURIComponent(el.dataset.dcall)}`);
+        openDialog(`${dlgHead(`Call · ${esc(c.name || c.phone || 'caller')}`, `${fmtWhen(c.started)} · ${c.direction === 'in' ? 'incoming' : esc(c.direction)} · ${c.secs != null ? fmtSecs(c.secs) : '?'} · ${c.turns} turns${c.cost_rs != null ? ` · ₹${c.cost_rs.toFixed(2)}` : ''}`)}${transcriptHtml(c.lines)}`);
+      } catch (e) { openDialog(`${dlgHead('Call')}<div class="err">${esc(e.message)}</div>`); }
+    };
+    el.addEventListener('click', open);
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
+  });
 }
 
 function callers() {
   const d = state.data.dosth;
-  if (!d || d.error) return `<div class="card empty">Dosth caller data is not available: ${esc(d?.error || 'not connected')}</div>`;
-  return `<h2>Callers <span class="muted small">(${d.callers.length})</span></h2>
-    ${table(['Name', 'Phone', 'Calls', 'First call', 'Last call', 'What Dosth remembers'], d.callers.map((c) => `<tr>
-      <td>${esc(c.name || '-')}</td><td class="nowrap">${tel(c.phone)}</td><td>${esc(c.calls)}</td><td class="nowrap">${esc(c.first_call)}</td><td class="nowrap">${esc(c.last_call)}</td>
-      <td class="small">${esc(c.notes || '')}</td></tr>`))}`;
+  if (!d || d.error) return `<div class="card empty">Caller memory is not connected yet${isAdmin() ? `: ${esc(d?.error || '')}` : '.'}</div>`;
+  const others = d.callers.filter((c) => !c.team).length;
+  return `<h2>Callers <span class="muted small">(${d.callers.length} numbers · ${others} outside the team)</span></h2>
+    <p class="muted small">Everyone who has called Dosth, newest first. Dosth greets them by name next time.</p>
+    ${table(['Name', 'Phone', 'Calls', 'First call', 'Last call', ...(isAdmin() ? ['What Dosth remembers'] : [])], d.callers.map((c) => `<tr>
+      <td>${esc(c.name || 'Not given yet')}${c.team ? ' <span class="pill grey">team</span>' : ''}</td><td class="nowrap">${tel(c.phone)}</td><td>${esc(c.calls)}</td>
+      <td class="nowrap">${fmtWhen(c.first_call)}</td><td class="nowrap">${fmtWhen(c.last_call)}</td>
+      ${isAdmin() ? `<td class="small">${esc(c.notes || '')}</td>` : ''}</tr>`), 'Nobody has called yet.')}`;
 }
 
 // ---------- manual booking ----------
@@ -331,8 +476,18 @@ function manualBook(fu = null) {
 }
 
 // ---------- events per view ----------
+// Re-render after typing in a search box without moving the cursor (2026-12-13).
+function keepCaret(id, fn) {
+  const el = $(id);
+  const pos = el.selectionStart;
+  fn();
+  const again = $(id);
+  if (again) { again.focus(); again.setSelectionRange(pos, pos); }
+}
+
 function bindCommon() {
   const v = $('#view');
+  v.querySelectorAll('tr[tabindex]').forEach((el) => el.addEventListener('keydown', (e) => { if (e.key === 'Enter') el.click(); }));
   v.querySelectorAll('[data-booking]').forEach((el) => el.addEventListener('click', () => bookingDialog(el.dataset.booking)));
   v.querySelectorAll('[data-call]').forEach((el) => el.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -360,7 +515,7 @@ const bind = {
   },
   bookings() {
     bindCommon();
-    $('#bq').addEventListener('input', (e) => { state.filters.q = e.target.value; render(); $('#bq').focus(); $('#bq').setSelectionRange(99, 99); });
+    $('#bq').addEventListener('input', (e) => { state.filters.q = e.target.value; keepCaret('#bq', render); });
     $('#bh').addEventListener('change', (e) => { state.filters.hosp = e.target.value; render(); });
     $('#bs').addEventListener('change', (e) => { state.filters.bst = e.target.value; render(); });
   },
@@ -383,13 +538,18 @@ const bind = {
   opcalls: bindCommon,
   reminders: bindCommon,
   calls() {
-    $('#cq').addEventListener('input', (e) => { state.filters.cq = e.target.value; render(); $('#cq').focus(); $('#cq').setSelectionRange(99, 99); });
-    $('#cdir').addEventListener('change', (e) => { state.filters.cdir = e.target.value; render(); });
-    $('#cop').addEventListener('change', (e) => { state.filters.cop = e.target.checked; render(); });
-    $('#view').querySelectorAll('[data-dcall]').forEach((el) => el.addEventListener('click', () => {
-      const c = state.data.dosth.calls.find((x) => x.file === el.dataset.dcall);
-      if (c) openDialog(`${dlgHead(`Call · ${esc(c.phone || '')}`, `${esc(c.started)} · ${esc(c.direction)} · ${c.secs ?? '?'}s · ${c.turns} turns${c.cost_rs != null ? ` · Rs ${c.cost_rs.toFixed(2)}` : ''}`)}${transcriptHtml(c.lines)}`);
-    }));
+    const f = state.filters;
+    for (const [id, key] of [['#crange', 'crange'], ['#cwho', 'cwho'], ['#ckind', 'ckind'], ['#cdir', 'cdir']]) {
+      $(id).value = f[key] || '';
+      $(id).addEventListener('change', (e) => { f[key] = e.target.value; loadCalls(true); });
+    }
+    $('#cq').addEventListener('input', (e) => {
+      f.cq = e.target.value;
+      clearTimeout(callsTimer);
+      callsTimer = setTimeout(() => loadCalls(true), 300);
+    });
+    if (callsState.data) $('#clist').innerHTML = callsList(); // last page at once, fresh one follows
+    loadCalls();
   },
   callers: () => {},
 };
@@ -406,7 +566,10 @@ async function load() {
   $('#demoBanner').hidden = state.data.role === 'admin';
   $('#updated').textContent = `Updated ${state.data.now.slice(11)}`;
   $('#foot').textContent = state.data.note;
-  if (!$('#dlg').open) render();
+  const typing = document.activeElement && $('#view').contains(document.activeElement) && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
+  if ($('#dlg').open || typing) { renderTabs(); return; } // do not pull the page from under someone typing
+  if (state.tab === 'calls' && $('#clist')) { renderTabs(); loadCalls(); return; }
+  render();
 }
 
 async function start() {
@@ -416,5 +579,10 @@ async function start() {
   await load();
 }
 
+// Back/forward and links with #tab switch the tab too.
+window.addEventListener('hashchange', () => {
+  const t = location.hash.slice(1);
+  if (t && t !== state.tab && state.data) { state.tab = t; render(); }
+});
 setInterval(() => { if (!$('#app').hidden && document.visibilityState === 'visible') load(); }, 20000);
 start();

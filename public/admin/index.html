@@ -9,14 +9,21 @@
 </head>
 <body>
   <section id="login" class="login" hidden>
-    <form id="loginForm" class="card login-card">
+    <div class="login-wrap card">
+    <div class="login-art">
+      <img src="/admin/elders.png" alt="Three elders outside a hospital; one books his OP visit on the phone">
+      <p class="pitch">Kerala's elders don't need an app. <span>They just call.</span></p>
+      <p class="muted small">One phone call, by voice, in Malayalam or English: Dosth books the hospital OP, reads it back and calls the evening before.</p>
+    </div>
+    <form id="loginForm" class="login-card">
       <div class="brand"><span class="dot"></span> Dosth OP</div>
-      <h1>Admin panel</h1>
-      <p class="muted">Voice OP booking for elders in Kozhikode.</p>
+      <h1>Welcome back</h1>
+      <p class="muted">The team's view of every call and booking.</p>
       <label>Password <input id="pw" type="password" autocomplete="current-password" required autofocus></label>
       <button type="submit">Log in</button>
       <p id="loginErr" class="err" role="alert"></p>
     </form>
+    </div>
   </section>
 
   <div id="app" hidden>
@@ -26,12 +33,12 @@
       <div class="who">
         <span id="role" class="pill"></span>
         <span id="updated" class="muted small"></span>
-        <button id="refresh" class="ghost" title="Refresh now">↻</button>
+        <button id="refresh" class="ghost" title="Refresh now" aria-label="Refresh now">↻ Refresh</button>
         <button id="logout" class="ghost">Log out</button>
       </div>
     </header>
     <div id="demoBanner" class="banner" hidden>Demo view: read only, phone numbers hidden.</div>
-    <main id="view"></main>
+    <main id="view"><div class="card empty">Loading…</div></main>
     <footer class="foot muted small" id="foot"></footer>
   </div>
 
