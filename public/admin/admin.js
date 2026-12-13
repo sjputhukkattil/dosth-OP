@@ -76,6 +76,7 @@ function openDialog(html) {
 const dlgHead = (title, sub = '') => `<div class="dlg-head"><div><h3>${title}</h3>${sub ? `<div class="muted small">${sub}</div>` : ''}</div><button class="ghost small" data-close>Close</button></div>`;
 
 function transcriptHtml(lines) {
+  if (state.data?.transcriptsHidden) return '<div class="empty">🔒 Transcripts are hidden in the demo view, to protect callers\' privacy.</div>';
   if (!lines?.length) return '<div class="empty">No transcript lines.</div>';
   return `<div class="talk">${lines.map((l) => {
     const who = l.who === 'elder' || l.who === 'caller' ? 'Caller' : l.who === 'tool' ? 'Tool' : 'Dosth';
@@ -203,7 +204,7 @@ function overview() {
       </div>
       <img src="/admin/elders.png" alt="Three elders outside a hospital; one books his OP visit on the phone">
     </section>
-    ${live.length ? `<section class="live card">${live.map((c) => `<div class="click" data-call="${esc(c.id)}"><span class="pulse"></span><b>On the phone now:</b> ${esc(c.name || 'a caller')} <span class="muted">${esc(c.phone || '')} · since ${fmtWhen(c.startedAt)} · ${c.lines} lines</span><div class="small muted">“${esc(String(c.last).slice(0, 120))}”</div></div>`).join('')}</section>`
+    ${live.length ? `<section class="live card">${live.map((c) => `<div class="click" data-call="${esc(c.id)}"><span class="pulse"></span><b>On the phone now:</b> ${esc(c.name || 'a caller')} <span class="muted">${esc(c.phone || '')} · since ${fmtWhen(c.startedAt)} · ${c.lines} lines</span>${c.last ? `<div class="small muted">“${esc(String(c.last).slice(0, 120))}”</div>` : ''}</div>`).join('')}</section>`
       : '<div class="quiet muted small">No call on the line right now. A live call shows up here, with what is being said.</div>'}
     <div class="grid stats">
       ${stat(s.openFollowups, 'Need a human', 'Calls the AI could not finish', s.openFollowups > 0)}
@@ -335,7 +336,7 @@ function opcalls() {
   return `<h2>OP booking calls <span class="muted small">(${list.length}, phone line)</span></h2>
     ${table(['Started', 'Caller', 'Lines', 'Outcome'], list.map((c) => `<tr class="click" data-call="${esc(c.id)}" tabindex="0">
       <td class="nowrap">${fmtWhen(c.startedAt)}${c.live ? ' <span class="pill bad">LIVE</span>' : ''}</td><td>${esc(c.name || '-')}<span class="ml">${esc(c.callerPhone || '')}</span></td>
-      <td>${c.lines.length}</td><td>${statusPill(c.outcome)}${c.error ? `<span class="ml">${esc(c.error)}</span>` : ''}</td></tr>`), 'No phone booking calls yet. Call the Dosth number and the call appears here live.')}`;
+      <td>${c.lineCount ?? c.lines.length}</td><td>${statusPill(c.outcome)}${c.error ? `<span class="ml">${esc(c.error)}</span>` : ''}</td></tr>`), 'No phone booking calls yet. Call the Dosth number and the call appears here live.')}`;
 }
 
 function reminders() {
@@ -356,7 +357,7 @@ const callsState = { page: 1, data: null, loading: false, error: null };
 function calls() {
   const f = state.filters;
   return `<div class="toolbar"><h2 style="margin:0;flex:1">All Dosth calls <span class="muted small" id="ccount"></span></h2>
-      <input id="cq" type="search" placeholder="Search name, phone or words said" value="${esc(f.cq || '')}">
+      <input id="cq" type="search" placeholder="${state.data?.transcriptsHidden ? 'Search name or phone' : 'Search name, phone or words said'}" value="${esc(f.cq || '')}">
       <select id="crange"><option value="">Any date</option><option value="today">Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select>
       <select id="cwho"><option value="">Everyone</option><option value="others">Others only (not the team)</option><option value="team">Team test calls</option></select>
       <select id="ckind"><option value="">All calls</option><option value="op">OP booking calls</option><option value="booked">Booked a token</option><option value="silent">No reply / silent</option></select>

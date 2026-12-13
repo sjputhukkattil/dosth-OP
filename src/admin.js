@@ -246,7 +246,9 @@ export async function callsPage(role, query) {
   if (kind === 'booked') rows = rows.filter((r) => r.s.booked);
   if (kind === 'silent') rows = rows.filter((r) => !r.s.turns);
   if (q) {
-    rows = rows.filter(({ c, s }) => `${s.phone || ''} ${s.name || ''} ${s.started} ${(c.lines || []).map((l) => l.text).join(' ')}`
+    // The demo login cannot search what was said: transcripts are admin only (2026-12-13).
+    const said = (c) => (role === 'admin' ? (c.lines || []).map((l) => l.text).join(' ') : '');
+    rows = rows.filter(({ c, s }) => `${s.phone || ''} ${s.name || ''} ${s.started} ${said(c)}`
       .toLowerCase().includes(q));
   }
   const pages = Math.max(1, Math.ceil(rows.length / per));
@@ -264,6 +266,7 @@ export async function callDetail(role, file) {
   const c = dosth.calls.find((x) => x.file === file && !x.error);
   if (!c) return { error: 'Call not found.', status: 404 };
   const names = new Map(dosth.callers.map((x) => [x.phone, x.name]));
+  if (role !== 'admin') return maskAll({ ok: true, hidden: true, call: { ...callSummary(c, names), lines: [] } });
   const out = { ok: true, call: { ...callSummary(c, names), lines: c.lines } };
   return role === 'admin' ? out : maskAll(out);
 }
@@ -316,7 +319,12 @@ export async function data(role, { hospitals, store }) {
     out.dosth = dosth.ok ? { callers, reminders: dosth.reminders, generated: dosth.generated } : { error: dosth.error };
     return out;
   }
-  // Demo login (mentors): sees the calls and callers too, with numbers masked and no memory notes.
+  // Demo login (mentors): sees the calls and callers too, with numbers masked, no memory
+  // notes and no transcripts (2026-12-13, Sreejith).
+  out.transcriptsHidden = true;
+  out.opCalls = out.opCalls.map((c) => ({ ...c, lineCount: c.lines.length, lines: [] }));
+  out.live = out.live.map((c) => ({ ...c, last: '' }));
+  out.followups = out.followups.map((f) => ({ ...f, reason: String(f.reason || '').replace(/(["“])[^"”]*["”]/g, '"…"') }));
   out.dosth = dosth.ok ? { callers: callers.map(({ notes, ...c }) => c), generated: dosth.generated } : { error: dosth.error };
   return maskAll(out);
 }

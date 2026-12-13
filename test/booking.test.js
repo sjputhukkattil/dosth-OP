@@ -304,3 +304,19 @@ test('cancel only up to 12 hours before the visit', async () => {
   assert.equal(called, false);
   assert.equal(store.list('bookings')[0].status, 'booked');
 });
+
+test('the demo login gets no transcripts or quoted caller words', async () => {
+  const admin = await import('../src/admin.js');
+  const store = new Store(null);
+  phone.liveLine({ store }, { live_id: 'd1', phone: '9847055555', who: 'elder', text: 'എനിക്ക് നെഞ്ചുവേദന', seq: 1 });
+  phone.endCall({ store }, { live_id: 'd1', phone: '9847055555', secs: 30, turns: 2 });
+  store.add('followups', { type: 'emergency', status: 'open', phone: '9847055555', reason: 'Caller said: "I have chest pain". Check on them.', at: '2026-11-30 10:00' });
+  const demo = await admin.data('demo', { hospitals, store });
+  assert.equal(demo.transcriptsHidden, true);
+  assert.ok(demo.opCalls.length && demo.opCalls.every((c) => c.lines.length === 0 && c.lineCount >= 1));
+  assert.ok(demo.followups.every((f) => !/chest pain/.test(f.reason)));
+  assert.ok(!JSON.stringify(demo).includes('നെഞ്ചുവേദന'));
+  assert.ok(!JSON.stringify(demo).includes('9847055555'));
+  const adm = await admin.data('admin', { hospitals, store });
+  assert.ok(adm.opCalls[0].lines.length >= 1);
+});
