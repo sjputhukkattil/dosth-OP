@@ -138,7 +138,7 @@ function countUp(root) {
 
 // ---------- views ----------
 // ---------- charts (plain SVG, no library) ----------
-const C = { brand: '#0b4a36', team: '#bdbdbd', manual: '#111111', ok: '#0b4a36', warn: '#6f6f6f', bad: '#111111', grey: '#d0d0d0', violet: '#3d7a63', blue: '#8fb8a8' };
+const C = { brand: '#0b2a6f', team: '#bdbdbd', manual: '#111111', ok: '#0b2a6f', warn: '#6f6f6f', bad: '#111111', grey: '#d0d0d0', violet: '#3b5fb0', blue: '#9fb3e0' };
 const dayLabel = (d) => String(Number(d.slice(8, 10)));
 
 function stackedBars(series, keys, colors, names) {
@@ -163,7 +163,7 @@ function stackedBars(series, keys, colors, names) {
     <div class="legend">${names.map((nm, j) => `<span><i style="background:${colors[j]}"></i>${nm}</span>`).join('')}</div>`;
 }
 
-const OUTCOME_COLORS = { booked: '#0b4a36', 'not booked': '#6f6f6f', 'handed to a person': '#3d7a63', 'AI error': '#111111', 'AI silent': '#111111', emergency: '#000000', ended: '#d0d0d0', 'on the phone': '#8fb8a8', 'already booked today': '#5e9c84', 'cancelled a booking': '#a3a3a3' };
+const OUTCOME_COLORS = { booked: '#0b2a6f', 'not booked': '#6f6f6f', 'handed to a person': '#3b5fb0', 'AI error': '#111111', 'AI silent': '#111111', emergency: '#000000', ended: '#d0d0d0', 'on the phone': '#9fb3e0', 'already booked today': '#5d7fc9', 'cancelled a booking': '#a3a3a3' };
 function donut(counts) {  // a square, segmented 100% bar (no round shapes)
   const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
   const total = entries.reduce((a, [, n]) => a + n, 0);

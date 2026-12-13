@@ -182,7 +182,7 @@ dialog::backdrop { background: rgba(20, 30, 28, .45); }
   main { padding: .8rem; }
 }
 
-/* ===== Theme 2026-12-13 (Sreejith): white, black and dark green only; square edges;
+/* ===== Theme 2026-12-13 (Sreejith): white, black and a black-to-dark-blue gradient (no green); square edges;
    no emojis; animations when a tab opens. Greys are only tints of black. ===== */
 :root {
   --bg: #ffffff;
@@ -190,14 +190,14 @@ dialog::backdrop { background: rgba(20, 30, 28, .45); }
   --ink: #0a0a0a;
   --muted: #555555;
   --line: #d9d9d9;
-  --brand: #0b4a36;
-  --brand-soft: #e6eeea;
+  --brand: #0b2a6f;
+  --brand-soft: #e9eef8;
   --warn: #0a0a0a;
   --warn-soft: #efefef;
   --bad: #0a0a0a;
   --bad-soft: #0a0a0a;
-  --ok: #0b4a36;
-  --ok-soft: #0b4a36;
+  --ok: #0b2a6f;
+  --ok-soft: #0b2a6f;
   --radius: 0;
 }
 *, *::before, *::after { border-radius: 0 !important; }
@@ -219,7 +219,7 @@ body { background: #ffffff; }
 
 /* buttons, inputs */
 button, .btn { background: var(--brand); border-color: var(--brand); transition: background .15s, color .15s, transform .1s; }
-button:hover { filter: none; background: #083a2a; }
+button:hover { filter: none; background: #071d4d; }
 button:active { transform: translateY(1px); }
 button.ghost { background: #fff; color: var(--ink); border-color: #0a0a0a; }
 button.ghost:hover { background: #0a0a0a; color: #fff; }
@@ -264,7 +264,7 @@ tr.click:hover td { background: var(--brand-soft); }
 .bad-t { color: #0a0a0a; text-decoration: underline; }
 .live { border-left: 6px solid var(--brand); background: var(--brand-soft); }
 .pulse { background: var(--brand); }
-@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(11,74,54,.55); } 70% { box-shadow: 0 0 0 10px rgba(11,74,54,0); } 100% { box-shadow: 0 0 0 0 rgba(11,74,54,0); } }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(11,42,111,.55); } 70% { box-shadow: 0 0 0 10px rgba(11,42,111,0); } 100% { box-shadow: 0 0 0 0 rgba(11,42,111,0); } }
 .share .big-n { font-size: 2.6rem; font-weight: 800; color: var(--brand); line-height: 1; }
 .segbar { display: flex; height: 26px; margin: .8rem 0 .6rem; border: 1px solid #0a0a0a; background: #f4f4f4; overflow: hidden; }
 .segbar i { display: block; height: 100%; }
@@ -278,9 +278,9 @@ tr.click:hover td { background: var(--brand-soft); }
 .day.hol { background: #0a0a0a; border-color: #0a0a0a; color: #fff; }
 .line.caller, .line.elder { background: #f0f0f0; }
 .line.dosth { background: var(--brand); color: #fff; }
-.line.dosth .who { color: #cfe3da; }
+.line.dosth .who { color: #c9d6f2; }
 .line.tool { background: #fff; border: 1px dashed #0a0a0a; }
-dialog { border: 2px solid #0a0a0a; box-shadow: 12px 12px 0 rgba(11,74,54,.9); }
+dialog { border: 2px solid #0a0a0a; box-shadow: 12px 12px 0 rgba(11,42,111,.9); }
 .hero img, .login-art img { mix-blend-mode: multiply; }
 
 /* ===== animations: only when a tab opens (#view.animate), not on the 20 s refresh ===== */
@@ -309,3 +309,35 @@ dialog[open] { animation: rise .25s ease-out both; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ===== black -> dark blue gradient and lines (2026-12-13, Sreejith: no green) ===== */
+:root { --grad: linear-gradient(90deg, #000000 0%, #0b2a6f 100%); --grad-v: linear-gradient(180deg, #000000 0%, #0b2a6f 100%); }
+.top { background: var(--grad); position: sticky; }
+.top::after { content: ""; position: absolute; left: 0; right: 0; bottom: -3px; height: 3px; background: linear-gradient(90deg, #0b2a6f, #000000, #0b2a6f); }
+#tabs button[aria-selected="true"] { background: rgba(255,255,255,.12); color: #fff; box-shadow: inset 0 -3px 0 #ffffff; }
+.top button.ghost:hover { background: #ffffff; color: #000; border-color: #fff; }
+.banner { background: #000; margin-top: 3px; }
+button, .btn { background: var(--grad); border-color: #000; }
+button:hover { background: linear-gradient(90deg, #0b2a6f 0%, #000000 100%); }
+button.ghost, button.danger, .slotpick button { background: #fff; }
+button.ghost:hover, button.danger:hover { background: var(--grad); color: #fff; }
+.slotpick button.on { background: var(--grad); color: #fff; }
+h2 { padding-bottom: .35rem; background: linear-gradient(90deg, #000, #0b2a6f) left bottom / 64px 2px no-repeat; }
+.stat { border-top: 0; background: linear-gradient(90deg, #000, #0b2a6f) top / 100% 4px no-repeat, #fff; }
+.stat.alert { background: var(--grad); border-color: #000; }
+.hero { border-left: 2px solid #000; background: var(--grad-v) left / 10px 100% no-repeat, #ffffff; padding-left: calc(1.6rem + 10px); }
+.steps li > span { background: var(--grad); }
+.live { border-left: 0; background: var(--grad-v) left / 6px 100% no-repeat, #e9eef8; padding-left: calc(1.1rem + 6px); }
+.share .big-n { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.fday .col i { background: linear-gradient(0deg, #000000, #1f4fbf); }
+.hbar .track i { background: var(--grad); }
+.bar i { background: var(--grad); }
+.line.dosth { background: var(--grad); }
+.pill.ok { background: var(--grad); border-color: #000; }
+.login-wrap { border: 2px solid #000; box-shadow: 10px 10px 0 #0b2a6f; }
+.pitch span { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.fu { border-left: 0; background: var(--grad-v) left / 6px 100% no-repeat, #fff; padding-left: calc(1.1rem + 6px); }
+.fu.done { background: linear-gradient(#d9d9d9, #d9d9d9) left / 6px 100% no-repeat, #fff; }
+dialog { box-shadow: 12px 12px 0 #0b2a6f; }
+th { background: var(--grad); }
+tr.click:hover td { background: #e9eef8; }
