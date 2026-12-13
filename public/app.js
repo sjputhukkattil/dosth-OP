@@ -256,7 +256,7 @@ function render() {
         <div class="token"><small>TOKEN</small>${b.token}</div>
         <div>
           <div class="title">${esc(b.name)}, ${b.age} <span class="muted">· ${esc(b.phone)}</span></div>
-          <div class="meta">${esc(b.deptName)} OP · ${esc(b.hospital)}</div>
+          <div class="meta">${esc(b.deptName)} OP · ${esc(b.hospital)}${b.problem ? ` · ${esc(b.problem)}` : ''}</div>
           <div class="meta">${b.family ? `Family told: ${esc(b.family.relation)} (${esc(b.family.phone)})` : 'No family contact'}</div>
         </div>
         <div style="text-align:right"><div class="title">${fmtDate(b.date)}</div><div class="meta">${fmtTime(b.time)}</div></div>

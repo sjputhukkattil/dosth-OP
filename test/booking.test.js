@@ -230,3 +230,18 @@ test('the yes is taken from the caller\'s own words; two unclear answers go to a
   phone.endCall({ store }, { live_id: 'h1', phone: '9895011111', direction: 'in', secs: 90, turns: 6 });
   assert.equal(store.list('followups').length, 1);
 });
+
+test('the read-back includes the patient\'s problem, and the booking keeps it; a changed problem needs a new read-back', () => {
+  const store = new Store(null);
+  const ctx = { hospitals, store, calls: new Calls({ hospitals, store }) };
+  const d = { department: 'eye', hospital: 'nilavu', date: '2026-12-02', time: '10:30', name: 'Jyothi', age: 58, phone: '9847099999', problem: 'knee pain' };
+  const rb = phone.book(ctx, d);
+  assert.equal(rb.needs_confirmation, true);
+  assert.match(rb.say_en, /Jyothi, 58 years.*, for knee pain\./);
+  assert.match(rb.say_ml, /Jyothi, 58 വയസ്സ്.*, knee pain\./);
+  const changed = phone.book(ctx, { ...d, problem: 'back pain', confirmed: true, caller_answer: 'yes' });
+  assert.equal(changed.needs_confirmation, true);
+  const done = phone.book(ctx, { ...d, problem: 'back pain', confirmed: true, caller_answer: 'yes' });
+  assert.equal(done.ok, true);
+  assert.equal(store.list('bookings')[0].problem, 'back pain');
+});

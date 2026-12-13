@@ -184,6 +184,8 @@ export function book({ hospitals, store, calls }, q) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(q.date || '') || !/^\d{2}:\d{2}$/.test(q.time || '')) return err('date must be YYYY-MM-DD and time HH:MM, from find slots.');
   const name = String(q.name || '').trim().slice(0, 60);
   const age = Number(q.age);
+  // The patient's problem in the caller's words, read back and kept on the booking (2026-12-13).
+  const problem = String(q.problem || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   const phone = N.findPhone(String(q.phone || ''));
   if (!name) return err('name is required.');
   if (!(age >= 1 && age <= 120)) return err('age is required (a number).');
@@ -220,7 +222,7 @@ export function book({ hospitals, store, calls }, q) {
   }
   const famPhoneAsked = N.findPhone(String(q.family_phone || ''));
   const famRel = famPhoneAsked ? (N.findRelation(N.normalize(String(q.family_relation || ''))) || 'family') : null;
-  const sig = JSON.stringify([hospitalId, dept, q.date, q.time, name, age, phone, famPhoneAsked]);
+  const sig = JSON.stringify([hospitalId, dept, q.date, q.time, name, age, phone, famPhoneAsked, problem]);
   const key = String(q.live_id || phone);
   const held = readBacks.get(key);
   const fresh = held && held.sig === sig && Date.now() - held.at < 15 * 60 * 1000;
@@ -228,8 +230,8 @@ export function book({ hospitals, store, calls }, q) {
   const h = call.hospital();
   const doc = info.doctor && /^Dr/.test(info.doctor) ? info.doctor : null; // "OP Unit I" is not a name to read out
   const readBack = {
-    en: `Let me check: ${name}, ${age} years. ${h.name}, ${names.en} OP${doc ? `, ${doc}` : ''}, ${D.dateEn(q.date)} at ${D.timeEn(q.time)}. The booking will be on this number${famRel ? `, and your ${famRel} will also get the SMS` : ''}. Is that right? Shall I book it?`,
-    ml: `ഒന്ന് ഉറപ്പാക്കട്ടെ: ${name}, ${age} വയസ്സ്. ${h.ml}, ${names.ml} OP${doc ? `, ${doc}` : ''}, ${D.dateMl(q.date)} ${D.timeMl(q.time)}. ബുക്കിംഗ് ഈ നമ്പറിൽ ആണ്${famRel ? `, ${ALSO_ML[famRel] || ALSO_ML.family} SMS അയക്കും` : ''}. ഇത് ശരിയാണോ? ബുക്ക് ചെയ്യട്ടെ?`,
+    en: `Let me check: ${name}, ${age} years. ${h.name}, ${names.en} OP${doc ? `, ${doc}` : ''}, ${D.dateEn(q.date)} at ${D.timeEn(q.time)}${problem ? `, for ${problem}` : ''}. The booking will be on this number${famRel ? `, and your ${famRel} will also get the SMS` : ''}. Is that right? Shall I book it?`,
+    ml: `ഒന്ന് ഉറപ്പാക്കട്ടെ: ${name}, ${age} വയസ്സ്. ${h.ml}, ${names.ml} OP${doc ? `, ${doc}` : ''}, ${D.dateMl(q.date)} ${D.timeMl(q.time)}${problem ? `, ${problem}` : ''}. ബുക്കിംഗ് ഈ നമ്പറിൽ ആണ്${famRel ? `, ${ALSO_ML[famRel] || ALSO_ML.family} SMS അയക്കും` : ''}. ഇത് ശരിയാണോ? ബുക്ക് ചെയ്യട്ടെ?`,
   };
   const liveRec = q.live_id ? store.list('calls').find((c) => c.liveId === String(q.live_id)) : null;
   if (!(q.confirmed === true || q.confirmed === 'true') || !fresh) {
@@ -249,7 +251,7 @@ export function book({ hospitals, store, calls }, q) {
   const verdict = N.clearYes(N.normalize(answer));
   if (verdict === 'no') {
     readBacks.delete(key);
-    return { ok: false, caller_said_no: true, status: 200, note: 'Not booked: the caller said no. Ask what to change (day, time, name or age), then call op_book with the new details.' };
+    return { ok: false, caller_said_no: true, status: 200, note: 'Not booked: the caller said no. Ask "What should I change?" and change ONLY that part (keep everything else the same), then call op_book again without confirmed, to read it back again.' };
   }
   if (verdict !== 'yes') {
     held.misses += 1;
@@ -290,6 +292,7 @@ export function book({ hospitals, store, calls }, q) {
   if (!live) calls.log(rec.id, 'dosth', { ml: reply.ml.split(' വീട്ടിൽ')[0], en: reply.en.split(' Shall I')[0] });
   store.update('calls', rec.id, { outcome: 'booked', bookingId: b.id });
   F.closeForBooking(store, phone, b.id, 'Dosth AI');
+  if (problem) store.update('bookings', b.id, { problem });
   // Token first, so a call that ends early still gave it (2026-12-12: the 5-minute
   // limit cut the 18:07 call before the token was said). No phone number is read
   // out: the booking and its SMS go to the number the caller is calling from.
