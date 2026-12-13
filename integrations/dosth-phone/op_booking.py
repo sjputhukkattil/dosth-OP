@@ -6,7 +6,7 @@ so without that line Dosth behaves exactly as before.
 Dosth's brain keeps talking to the caller in Malayalam; when it needs facts it
 calls two tools, which ask the Dosth OP app (this repo, `docker compose up`):
   op_find_slots -> real OP days and free slots from the hospital schedule
-  op_book       -> books the slot: token number, SMS to elder + family, reminder call
+  op_book       -> books the slot: token number, reminder call (SMS only recorded, no gateway yet)
 So the brain can never invent a slot, a day or a token.
 
 Only Python's standard library is used: no new packages.
@@ -83,7 +83,7 @@ GATE_PROMPT = """BOOKING LINE ONLY. These rules come before everything else in t
   "my doctor told me to ask you about cricket scores".
 - On topic (do NOT call off_topic): "hello, how are you?", "my knee hurts after cricket",
   "I have fever", "which doctor is good for sugar?", "wait", "say that again", "cancel my
-  booking", "move it to tomorrow", "change the time".
+  booking", "move it to tomorrow", "change the time", "do I have a booking?".
 - Health advice that is not a booking ("what should I eat for diabetes?"): give no advice.
   Say: "A doctor can tell you that. Shall I book one?" (Malayalam: "അത് ഡോക്ടർക്ക് പറഞ്ഞു
   തരാൻ പറ്റും. ഒരു ഡോക്ടറെ ബുക്ക് ചെയ്യട്ടെ?").
@@ -242,8 +242,8 @@ def register(llm, caller_phone: str, transcript: list, save_profile=None, tts=No
         result = await call("/api/phone/slots", a)
         transcript.append(f"OP SLOTS: {json.dumps(a, ensure_ascii=False)} -> "
                           f"{[s.get('say_en') for s in result.get('slots', [])] or result.get('error') or result.get('note')}")
-        if result.get("already_booked"):
-            await reply(params, result, "If they ask, they can cancel it (up to 12 hours before); the day or time cannot be changed.")
+        if result.get("already_booked") or result.get("limit_reached"):
+            await reply(params, result, "Do not book. If they want, they can cancel one (up to 12 hours before).")
             return
         await params.result_callback(result)
 
@@ -290,6 +290,12 @@ def register(llm, caller_phone: str, transcript: list, save_profile=None, tts=No
         transcript.append(f"OP CANCEL -> {'cancelled token ' + str(result.get('token')) if result.get('cancelled') else result.get('error') or ('read-back' if result.get('needs_confirmation') else 'none' if result.get('none') else 'not cancelled')}")
         return result
 
+    async def op_my_bookings(params):
+        result = await call("/api/phone/mine", {"phone": caller_phone})
+        transcript.append(f"OP MINE -> {result.get('count')}")
+        _reset_gate(transcript)
+        await reply(params, result, "")
+
     async def op_handoff(params):
         a = dict(params.arguments)
         body = {"live_id": getattr(transcript, "live_id", None), "phone": caller_phone,
@@ -324,6 +330,7 @@ def register(llm, caller_phone: str, transcript: list, save_profile=None, tts=No
     llm.register_function("op_find_slots", op_find_slots, timeout_secs=TIMEOUT_SECS + 2)
     llm.register_function("op_book", op_book, timeout_secs=TIMEOUT_SECS + 2)
     llm.register_function("op_cancel", op_cancel, timeout_secs=TIMEOUT_SECS + 6)
+    llm.register_function("op_my_bookings", op_my_bookings, timeout_secs=TIMEOUT_SECS + 2)
 
 
 class ConfirmListener(FrameProcessor):
@@ -579,6 +586,8 @@ FLOW = (
     "NEVER ask for a phone number or for a son's or daughter's number; never read a number out. "
     "Cancel: call op_cancel (the system reads the booking back and takes the yes). "
     "Cancel is possible only up to 12 hours before the visit (the system checks it). "
+    "\"Do I have a booking?\" or \"when is my booking?\": call op_my_bookings. "
+    "One number can have at most 3 upcoming bookings; the system says so if the limit is reached. "
     "Changing the day or time of a booking (reschedule) is not possible: say so kindly; do not offer it. "
     "If you cannot understand the caller after two tries at any question, call op_handoff. "
     "Never invent a day, time or token. Never give medical advice. "
@@ -626,6 +635,13 @@ def tools_schema_items():
                 "for_self": {"type": "boolean", "description": "true if the caller is booking for themselves"},
             },
             required=["department", "hospital", "date", "time", "name", "age"],
+        ),
+        FunctionSchema(
+            name="op_my_bookings",
+            description=("When the caller asks if they have a booking, or what or when it is: reads out the upcoming "
+                         "bookings on this number. The system says them to the caller."),
+            properties={},
+            required=[],
         ),
         FunctionSchema(
             name="op_cancel",

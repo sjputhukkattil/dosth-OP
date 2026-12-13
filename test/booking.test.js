@@ -317,3 +317,31 @@ test('the demo login gets no transcripts or quoted caller words', async () => {
   const adm = await admin.data('admin', { hospitals, store });
   assert.ok(adm.opCalls[0].lines.length >= 1);
 });
+
+test('at most 3 upcoming bookings per number; the 4th is refused with an alert; "my bookings" lists them; no SMS claim', () => {
+  const store = new Store(null);
+  const ctx = { hospitals, store, calls: new Calls({ hospitals, store }) };
+  const ph = '9847066666';
+  const names = ['Ammu', 'Gopi', 'Lakshmi'];
+  for (const [i, name] of names.entries()) {
+    const d = { department: 'eye', hospital: 'nilavu', date: '2026-12-02', time: '10:30', name, age: 60 + i, phone: ph, live_id: `l${i}` };
+    phone.book(ctx, d);
+    const r = phone.book(ctx, { ...d, confirmed: true, caller_answer: 'yes' });
+    assert.equal(r.ok, true);
+    assert.doesNotMatch(r.say_en, /SMS/);
+    assert.doesNotMatch(r.say_ml, /SMS/);
+  }
+  const slots = phone.findSlots({ hospitals, store }, { department: 'general', hospital: 'kmch', phone: ph });
+  assert.equal(slots.limit_reached, true);
+  assert.match(slots.say_en, /already has 3 upcoming bookings/);
+  const fourth = phone.book(ctx, { department: 'general', hospital: 'kmch', date: '2026-12-01', time: '10:00', name: 'Ravi', age: 70, phone: ph });
+  assert.equal(fourth.limit_reached, true);
+  assert.equal(store.list('followups').filter((f) => f.type === 'booking_limit').length, 1); // one alert, not one per try
+  const m = phone.mine({ hospitals, store }, { phone: ph });
+  assert.equal(m.count, 3);
+  assert.match(m.say_en, /You have 3 upcoming bookings: Ammu/);
+  assert.equal(phone.mine({ hospitals, store }, { phone: '9847077777' }).count, 0);
+  // Staff can still book by hand.
+  const manual = phone.book({ hospitals, store }, { department: 'eye', hospital: 'nilavu', date: '2026-12-02', time: '10:30', name: 'Ravi', age: 70, phone: ph, source: 'manual' });
+  assert.equal(manual.ok, true);
+});

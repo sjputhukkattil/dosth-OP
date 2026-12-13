@@ -109,6 +109,7 @@ const routes = {
     if (r.ok) setImmediate(() => admin.planReminder(store, hospitals, r.booking_id).catch((e) => console.error(e)));
     return r;
   },
+  'POST /api/phone/mine': async (req) => phone.mine({ hospitals, store }, await readJson(req)),
   'POST /api/phone/cancel': async (req) => phone.cancel({ hospitals, store }, await readJson(req), admin.cancelBooking),
   'POST /api/phone/handoff': async (req) => phone.handoff({ store }, await readJson(req)),
   'POST /api/phone/today': async (req) => phone.callerToday({ hospitals, store }, await readJson(req)),

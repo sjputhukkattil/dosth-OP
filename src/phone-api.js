@@ -41,6 +41,48 @@ const ALSO_ML = { son: 'മകനും', daughter: 'മകൾക്കും', 
 
 // ---------- one booking a day per number (2026-12-12, Sreejith) ----------
 // A caller who already booked today hears that booking again instead of a new one.
+// At most 3 upcoming bookings per number (2026-12-13, Sreejith): a family can book for a
+// few people, but one number cannot fill a doctor's OP day. Staff can still book by hand.
+export const MAX_UPCOMING = 3;
+export function upcomingFor(store, phone) {
+  if (!phone) return [];
+  return store.list('bookings')
+    .filter((b) => b.phone === phone && b.status === 'booked' && b.date >= D.today())
+    .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+}
+
+function listWords(hospitals, list) {
+  const ws = list.map((b) => ({ name: b.name, ...bookingWords(hospitals, b) }));
+  return { en: ws.map((w) => `${w.name}, ${w.en}`).join('; '), ml: ws.map((w) => `${w.name}, ${w.ml}`).join('; ') };
+}
+
+function limitReached(hospitals, store, phone, liveId) {
+  const list = upcomingFor(store, phone);
+  if (list.length < MAX_UPCOMING) return null;
+  const w = listWords(hospitals, list);
+  F.raise(store, { key: `limit:${phone}:${D.today()}`, type: 'booking_limit', phone, name: list[0].name,
+    reason: `Tried to book a ${list.length + 1}th upcoming booking on this number${liveId ? '' : ''}. Check it is genuine, not spam.` });
+  return {
+    ok: false, limit_reached: true, status: 200,
+    error: `This number already has ${list.length} upcoming bookings (the limit). Do not book: say say_ml.`,
+    say_en: `This number already has ${list.length} upcoming bookings: ${w.en}. That is the limit. You can cancel one, or our team will call you back.`,
+    say_ml: `ഈ നമ്പറിൽ ഇപ്പോൾ തന്നെ ${list.length} ബുക്കിംഗുകൾ ഉണ്ട്: ${w.ml}. അതാണ് പരമാവധി. ഒന്ന് ക്യാൻസൽ ചെയ്യാം, അല്ലെങ്കിൽ ഞങ്ങളുടെ ടീം തിരിച്ചു വിളിക്കും.`,
+  };
+}
+
+// "Do I have a booking?" (2026-12-13): the caller's upcoming bookings, read out by the bot.
+export function mine({ hospitals, store }, q) {
+  const phone = N.findPhone(String(q.phone || ''));
+  const list = upcomingFor(store, phone);
+  if (!list.length) {
+    return { ok: true, count: 0, say_en: 'There is no upcoming booking on this number.', say_ml: 'ഈ നമ്പറിൽ വരാനുള്ള ബുക്കിംഗ് ഒന്നും ഇല്ല.' };
+  }
+  const w = listWords(hospitals, list);
+  return { ok: true, count: list.length,
+    say_en: `You have ${list.length} upcoming booking${list.length > 1 ? 's' : ''}: ${w.en}.`,
+    say_ml: `നിങ്ങൾക്ക് ${list.length} ബുക്കിംഗ് ഉണ്ട്: ${w.ml}.` };
+}
+
 export function bookedToday(store, phone) {
   if (!phone) return null;
   const t = D.today();
@@ -98,6 +140,10 @@ export function findSlots({ hospitals, store }, q) {
   const { dept, hospitalId } = resolve(hospitals, q);
   if (!dept) return err('Unknown department. Use one of: eye, diabetes, cardiology, ortho, general.');
   if (!hospitalId) return err('Unknown hospital. Use: kmch (Govt Medical College), nilavu (Nilavu Hospital, Mavoor Road) or sahya (Sahya Multispeciality, Kallai).');
+  if (q.source !== 'manual') {
+    const full = limitReached(hospitals, store, N.findPhone(String(q.phone || '')), q.live_id);
+    if (full) return full;
+  }
   const call = new BookingCall({ hospitals, store });
   call.slots.dept = dept;
   call.slots.hospitalId = hospitalId;
@@ -192,6 +238,10 @@ export function book({ hospitals, store, calls }, q) {
   const twice = store.list('bookings').find((b) => b.phone === phone && b.status === 'booked'
     && b.hospitalId === hospitalId && b.dept === dept && b.date === q.date
     && String(b.name).trim().toLowerCase() === name.toLowerCase());
+  if (!twice && q.source !== 'manual') {
+    const full = limitReached(hospitals, store, phone, q.live_id);
+    if (full) return full;
+  }
   if (twice) {
     const w = bookingWords(hospitals, twice);
     return {
@@ -314,8 +364,8 @@ export function book({ hospitals, store, calls }, q) {
     token: b.token,
     booking_id: b.id,
     family_told: Boolean(famPhone),
-    say_en: `Booked. Your token number is ${b.token}. ${b.hospital}, ${bn.en} OP, ${D.dateEn(b.date)} at ${D.timeEn(b.time)}. The booking is made on this number, and I have sent the details by SMS${famPhone ? ' to you and your family' : ''}. I will call you the evening before. Please bring your old prescription.`,
-    say_ml: `ബുക്ക് ചെയ്തു. ടോക്കൺ നമ്പർ ${b.token}. ${b.hospitalMl}, ${bn.ml} OP, ${D.dateMl(b.date)} ${D.timeMl(b.time)}. ഈ നമ്പറിലാണ് ബുക്കിംഗ്, വിവരങ്ങൾ SMS ആയി അയച്ചിട്ടുണ്ട്. തലേദിവസം വൈകിട്ട് ഞാൻ വിളിച്ച് ഓർമ്മിപ്പിക്കാം. പഴയ കുറിപ്പടി എടുക്കാൻ മറക്കരുത്.`,
+    say_en: `Booked. Your token number is ${b.token}. ${b.hospital}, ${bn.en} OP, ${D.dateEn(b.date)} at ${D.timeEn(b.time)}. The booking is made on this number. I will call you the evening before to remind you. Please bring your old prescription.`,
+    say_ml: `ബുക്ക് ചെയ്തു. ടോക്കൺ നമ്പർ ${b.token}. ${b.hospitalMl}, ${bn.ml} OP, ${D.dateMl(b.date)} ${D.timeMl(b.time)}. ഈ നമ്പറിലാണ് ബുക്കിംഗ്. തലേദിവസം വൈകിട്ട് ഞാൻ വിളിച്ച് ഓർമ്മിപ്പിക്കാം. പഴയ കുറിപ്പടി എടുക്കാൻ മറക്കരുത്.`,
   };
 }
 
